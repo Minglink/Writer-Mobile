@@ -1,0 +1,76 @@
+<div align="center">
+
+# Writer Mobile (`v0.2.1`)
+
+**《作家 · Writer》Android 手机端 —— 与桌面端 100% 契约互通的本地优先 AI 网文与长篇写作工作台**
+
+*在电脑写完一段，拿起手机无缝接力：五阶段长篇防吃书、七席位编剧室盲演沙盒、五大创作工坊与红绿 Diff 审阅门。*
+
+[![Release](https://img.shields.io/badge/Release-v0.2.1-8B5E34?style=flat-square)](https://github.com/Minglink/Writer/releases/tag/v0.2.1)
+[![Download APK](https://img.shields.io/badge/Android_7.0%2B-下载_Writer--0.2.1--android.apk-3D6F56?style=flat-square&logo=android)](https://github.com/Minglink/Writer/releases/download/v0.2.1/Writer-0.2.1-android.apk)
+[![Desktop Repo](https://img.shields.io/badge/Desktop_Workbench-Minglink%2FWriter-2C2824?style=flat-square&logo=windows)](https://github.com/Minglink/Writer)
+[![Tech Stack](https://img.shields.io/badge/Expo_58-React_Native_0.88_%2B_TypeScript-2F6668?style=flat-square&logo=react)](./package.json)
+[![QQ 交流群](https://img.shields.io/badge/QQ_交流群-1138597895-2F6668?style=flat-square)](https://github.com/Minglink/Writer#交流与反馈)
+
+[下载 Android APK (`v0.2.1`)](https://github.com/Minglink/Writer/releases/download/v0.2.1/Writer-0.2.1-android.apk) · [Windows 桌面端主仓库 (`Minglink/Writer`)](https://github.com/Minglink/Writer) · [AI 技术交流论坛](https://openorigin.link/) · QQ 交流群：`1138597895`
+
+</div>
+
+---
+
+## 界面实拍（Android 17 真机 & 390×844 移动视口）
+
+| Android 17 真机书架（全面屏手势安全区适配） | 五阶段码字台 + 编剧室七席位 Diff 审阅门 | 松烟夜间护眼模式 (`#1B1A18`) |
+| :---: | :---: | :---: |
+| ![Android 真机书架](./docs/images/v021-android-native-bookshelf.png) | ![编剧室七席位与 Diff 提案](./docs/images/v021-mobile-02-writers-room.png) | ![夜间松烟护眼码字台](./docs/images/v021-mobile-07-editor-dark.png) |
+| **脑洞工坊（反套路黄金钩子裂变）** | **仿写工坊（节奏换壳 + `4-gram` 查重）** | **与桌面端互通的 WebDAV 双端同步** |
+| ![脑洞工坊](./docs/images/v021-mobile-03-studio-brainhole.png) | ![仿写工坊与 4-gram 查重](./docs/images/v021-mobile-04-studio-imitation.png) | ![WebDAV 双端同步](./docs/images/v021-mobile-05-webdav-sync.png) |
+
+---
+
+## 与桌面端 [Minglink/Writer](https://github.com/Minglink/Writer) 全功能与契约兼容矩阵
+
+1. **五大创作空间与深层目录结构 100% 互通（通过桌面端 `@writer/contracts` 严格校验）**：
+   - **长篇小说 (`writer.long-book`)**：完整 **世界观 → 人物设计 → 剧情设计 → 正文 → 连续性账本** 五阶段切换，支持七维世界观分类 + 独立设定条目、四级人物卡分组（主角 / 主要配角 / 次要配角 / 路人）、故事情节 (`storyPlots`)、章卡与 `<=1000` 字倒金字塔接续包及伏笔变化归档。
+   - **短篇故事 & 剧本/短剧 (`writer.book` v4)**：对齐 `CurrentBookProjectManifestSchema` 与 `portableBookSchema`，支持人设概览、多阶剧情大纲与分节/分集正文及人物状态联动。
+   - **学术写作 (`writer.book` v4 `academic`)**：支持研究立意、术语符号表、`CiteKey` 文献/证据卡增补与三轨章节文稿。
+   - **剧本杀 (`writer.mystery-book`)**：对齐 `MysteryBookManifestSchema`，支持上帝真相盘、嫌疑人档案/传单、分幕剧本、搜证线索轮次与 DM 手册。
+2. **编剧室七席位分工与他者盲演沙盒**：
+   - 内置 **主协调 (`coordinator`)、反套路章卡架构师 (`plot_architect`)、他者盲演演员 (`scene_actor`)、极净切片写手 (`chapter_writer`)、只读总编审校官 (`prose_auditor`)、连续性记录员 (`continuity_recorder`)、一致性审校官 (`continuity_reviewer`)**；
+   - `scene_actor` 盲演沙盒在上下文装配层物理剥离 `AGENTS.md`、全书故事线与上帝真相底牌，严格按当场可见信息推演真实对手戏；长篇自动按当前章节顺位截断未来章节防剧透。
+3. **五大创作工坊 (`StudiosScreen`)**：
+   - **脑洞工坊**（反套路钩子裂变 + 一键开书/入素材库）、**仿写工坊**（句式骨架重塑 + 字符级 `4-gram` 原文重合率核验）、**人物剧场**（多角色冲突对戏）、**拆书炼技**（拆书与改稿复盘一键沉淀为 `/` 技能）、**书名简介**（黄金三段定位一键采纳）。
+4. **书页护眼码字台、成稿去 AI 味体检与历史快照**：
+   - 严格同步桌面端色彩推导：宣纸浅色 (`#F6F1E4`)、松烟暖炭黑 (`#1B1A18` + `#C8C2B6`) 及 **Writer 书页、暖纸、海雾、豆沙护眼** 四套预设；
+   - 内置 **全书跨阶段检索（点击直达）**、**0-Token 成稿体检（高频 AI 套话剔除 / 未闭合引号 / 手机过密长段 / 句首复读）**、**历史版本快照（接受 Diff 提案前自动备份原稿 + 手动快照无损恢复）**、**0-Token 数字守恒锁** 与 `.md` 全文导出分享。
+5. **与桌面端 `SyncRemote` 字节级兼容的 WebDAV 双向同步 & Keystore 硬件加密**：
+   - 支持粘贴/生成 `writer.sync.join` 同步连接码，基于 `spaces/<id>/objects/` 内容寻址对象包与向量时钟提交协议双向同步作品、素材库与自定义技能库，并发改稿自动留存「手机冲突副本」；
+   - 支持接入 `OpenAI Completions`（DeepSeek / OpenAI / 硅基流动等）、`OpenAI Responses`、`Anthropic Messages`（Claude）、`Google Generative AI`（Gemini），所有 API Key 与网盘应用密码均通过 `expo-secure-store` 存于 Android 系统 Keystore。
+
+---
+
+## 快速开始与构建
+
+直接下载已签名安装包：[Writer-0.2.1-android.apk](https://github.com/Minglink/Writer/releases/download/v0.2.1/Writer-0.2.1-android.apk)（支持 Android 7.0+，`arm64-v8a` / `x86_64`）。
+
+从源码本地开发与打包（需 `Node.js >= 24`、JDK 21、Android SDK）：
+
+```bash
+git clone https://github.com/Minglink/Writer-Mobile.git
+cd Writer-Mobile
+
+npm install          # 安装依赖
+npm run typecheck    # 严格 TypeScript 类型检查
+npm test             # 运行 Vitest 全功能、护栏与桌面端同步夹具测试
+npm start            # 启动 Expo 开发服务器
+npm run build:apk    # 自动执行 prebuild 与 Gradle 编译生成 release/Writer-0.2.1-android.apk
+```
+
+---
+
+## 交流与开源协议
+
+- **Windows 桌面端主仓库**：[https://github.com/Minglink/Writer](https://github.com/Minglink/Writer)
+- **AI 技术交流论坛**：[https://openorigin.link/](https://openorigin.link/)
+- **QQ 交流群**：`1138597895`
+- **开源协议**：同主仓库采用 **PolyForm Noncommercial License 1.0.0** 非商业开源协议。
