@@ -10,9 +10,9 @@
 [![Download APK](https://img.shields.io/badge/Android_7.0%2B-下载_Writer--0.2.1--android.apk-3D6F56?style=flat-square&logo=android)](https://github.com/Minglink/Writer/releases/download/v0.2.1/Writer-0.2.1-android.apk)
 [![Desktop Repo](https://img.shields.io/badge/Desktop_Workbench-Minglink%2FWriter-2C2824?style=flat-square&logo=windows)](https://github.com/Minglink/Writer)
 [![Tech Stack](https://img.shields.io/badge/Expo_58-React_Native_0.88_%2B_TypeScript-2F6668?style=flat-square&logo=react)](./package.json)
-[![QQ 交流群](https://img.shields.io/badge/QQ_交流群-1139440802-2F6668?style=flat-square)](https://github.com/Minglink/Writer#交流与反馈)
+[![QQ 交流群](https://img.shields.io/badge/QQ_交流群-1138597895-2F6668?style=flat-square)](https://github.com/Minglink/Writer#交流与反馈)
 
-[下载 Android APK (`v0.2.1`)](https://github.com/Minglink/Writer/releases/download/v0.2.1/Writer-0.2.1-android.apk) · [Windows 桌面端主仓库 (`Minglink/Writer`)](https://github.com/Minglink/Writer) · [AI 技术交流论坛](https://openorigin.link/) · QQ 交流群：`1139440802`
+[下载 Android APK (`v0.2.1`)](https://github.com/Minglink/Writer/releases/download/v0.2.1/Writer-0.2.1-android.apk) · [Windows 桌面端主仓库 (`Minglink/Writer`)](https://github.com/Minglink/Writer) · [AI 技术交流论坛](https://openorigin.link/) · QQ 交流群：`1138597895`
 
 </div>
 
@@ -72,5 +72,5 @@ npm run build:apk    # 自动执行 prebuild 与 Gradle 编译生成 release/Wri
 
 - **Windows 桌面端主仓库**：[https://github.com/Minglink/Writer](https://github.com/Minglink/Writer)
 - **AI 技术交流论坛**：[https://openorigin.link/](https://openorigin.link/)
-- **QQ 交流群**：`1139440802`
+- **QQ 交流群**：`1138597895`
 - **开源协议**：同主仓库采用 **PolyForm Noncommercial License 1.0.0** 非商业开源协议。
