@@ -10,6 +10,7 @@ import { DEFAULT_APPEARANCE_SETTINGS } from "./theme";
 import type { MobileBookProject, PersistedAppState } from "./types";
 
 const STATE_FILE_NAME = "writer-mobile-state-v2.json";
+const BACKUP_FILE_NAME = `${STATE_FILE_NAME}.bak`;
 const WEB_STORAGE_KEY = "writer_mobile_state_v2";
 const SECRET_PREFIX = "writer_secret_v1_";
 
@@ -128,6 +129,16 @@ function isNativeMobile(): boolean {
 }
 
 function normalizeLoadedState(parsed: Partial<PersistedAppState>): PersistedAppState {
+  if (
+    parsed?.schemaVersion !== 1 ||
+    !Array.isArray(parsed.books) ||
+    !parsed.books.every((book) =>
+      typeof book?.id === "string" && typeof book.title === "string" &&
+      typeof book.files?.["writer.json"] === "string"
+    )
+  ) {
+    throw new Error("本地书案格式不兼容");
+  }
   const existingIds = new Set((parsed.skills ?? []).map((s) => s.id));
   const missingBuiltins = BUILTIN_STARTER_SKILLS.filter(
     (b) => !existingIds.has(b.id)
@@ -135,8 +146,10 @@ function normalizeLoadedState(parsed: Partial<PersistedAppState>): PersistedAppS
   return {
     schemaVersion: 1,
     appearance: parsed.appearance ?? { ...DEFAULT_APPEARANCE_SETTINGS },
-    books: parsed.books ?? [],
-    activeBookId: parsed.activeBookId ?? parsed.books?.[0]?.id ?? null,
+    books: parsed.books,
+    activeBookId: parsed.books.find((b) => b.id === parsed.activeBookId)?.id ??
+      parsed.books[0]?.id ?? null,
+    editorByBookId: parsed.editorByBookId ?? {},
     materials: parsed.materials ?? [],
     skills: [...missingBuiltins, ...(parsed.skills ?? [])],
     models: parsed.models ?? [],
@@ -156,31 +169,20 @@ function normalizeLoadedState(parsed: Partial<PersistedAppState>): PersistedAppS
 }
 
 export async function loadPersistedState(): Promise<PersistedAppState> {
-  try {
-    if (isNativeMobile()) {
-      const { Directory, File, Paths } = await import("expo-file-system");
-      const rootDir = new Directory(Paths.document, "writer-workspace");
-      if (!rootDir.exists) {
-        rootDir.create({ idempotent: true });
-      }
-      const stateFile = new File(rootDir, STATE_FILE_NAME);
-      if (stateFile.exists) {
-        const raw = await stateFile.text();
-        return normalizeLoadedState(JSON.parse(raw));
-      }
-    } else if (typeof globalThis.localStorage !== "undefined") {
-      const raw = globalThis.localStorage.getItem(WEB_STORAGE_KEY);
-      if (raw) {
-        return normalizeLoadedState(JSON.parse(raw));
-      }
-    } else if (memoryFallbackStore.has(WEB_STORAGE_KEY)) {
-      return normalizeLoadedState(
-        JSON.parse(memoryFallbackStore.get(WEB_STORAGE_KEY)!)
-      );
-    }
-  } catch {
-    // Fall back cleanly on first boot
+  let raw: string | null = null;
+  if (isNativeMobile()) {
+    const { Directory, File, Paths } = await import("expo-file-system");
+    const rootDir = new Directory(Paths.document, "writer-workspace");
+    const stateFile = new File(rootDir, STATE_FILE_NAME);
+    const backup = new File(rootDir, BACKUP_FILE_NAME);
+    if (stateFile.exists) raw = await stateFile.text();
+    else if (backup.exists) raw = await backup.text();
+  } else if (typeof globalThis.localStorage !== "undefined") {
+    raw = globalThis.localStorage.getItem(WEB_STORAGE_KEY);
+  } else {
+    raw = memoryFallbackStore.get(WEB_STORAGE_KEY) ?? null;
   }
+  if (raw !== null) return normalizeLoadedState(JSON.parse(raw));
 
   const initial = createInitialSampleState();
   await savePersistedStateAtomic(initial);
@@ -204,12 +206,18 @@ export function savePersistedStateAtomic(
         rootDir,
         `${STATE_FILE_NAME}.tmp-${randomHex(8)}`
       );
-      await tmpFile.write(serialized);
-      const targetFile = new File(rootDir, STATE_FILE_NAME);
-      if (targetFile.exists) {
-        targetFile.delete();
+      try {
+        await tmpFile.write(serialized);
+        const current = new File(rootDir, STATE_FILE_NAME);
+        if (current.exists) {
+          await current.move(new File(rootDir, BACKUP_FILE_NAME), { overwrite: true });
+        }
+        // Expo move 会改变源对象的 URI，发布时重新构造目标路径。
+        await tmpFile.move(new File(rootDir, STATE_FILE_NAME));
+      } catch (error) {
+        if (tmpFile.exists) tmpFile.delete();
+        throw error;
       }
-      await tmpFile.move(targetFile);
       return;
     }
 

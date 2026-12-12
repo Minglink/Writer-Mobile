@@ -1,3 +1,4 @@
+import { isActiveAccount, resolveAccount } from "../core/model-accounts";
 import React, { useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -71,12 +72,8 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
     [activeBook, state.conversationsByBookId]
   );
 
-  const activeModel =
-    state.models.find(
-      (m) => m.id === (selectedModelId ?? state.defaultModelId)
-    ) ??
-    state.models[0] ??
-    null;
+  const availableAccounts = state.models.filter(isActiveAccount);
+  const activeModel = resolveAccount(state, selectedModelId);
 
   const handleSelectRole = (roleId: WritersRoomRoleId) => {
     setAgentRole(roleId);
@@ -90,7 +87,7 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
   };
 
   const handleSend = async () => {
-    if (!instruction.trim() || sending) return;
+    if (!instruction.trim() || sending || !activeModel) return;
     setSending(true);
     const text = instruction;
     setInstruction("");
@@ -581,7 +578,7 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
                     color: tokens.textPrimary,
                   }}
                 >
-                  尚未配置自定义大模型 API
+                  请先选择已启用的写作账号
                 </Text>
                 <Text
                   style={{
@@ -647,7 +644,7 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
                     textAlign: "center",
                   }}
                 >
-                  当前模型：{activeModel.label} · 用「/技能」挂载技法，「@素材」喂入设定
+                  当前账号：{activeModel.label} · 用「/技能」挂载技法，「@素材」喂入设定
                 </Text>
               </View>
             )}
@@ -927,13 +924,13 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
                 </Text>
               </Pressable>
 
-              {state.models.length > 1 && (
+              {(availableAccounts.length > 1 || (!activeModel && availableAccounts.length > 0)) && (
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ gap: 6 }}
                 >
-                  {state.models.map((m) => {
+                  {availableAccounts.map((m) => {
                     const isSel = m.id === activeModel?.id;
                     return (
                       <Pressable
@@ -983,12 +980,12 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
               />
               <Pressable
                 onPress={() => void handleSend()}
-                disabled={sending || !instruction.trim()}
+                disabled={!activeModel || sending || !instruction.trim()}
                 style={[
                   styles.sendBtn,
                   {
                     backgroundColor: tokens.neutralSolid,
-                    opacity: sending || !instruction.trim() ? 0.45 : 1,
+                    opacity: !activeModel || sending || !instruction.trim() ? 0.45 : 1,
                   },
                 ]}
               >

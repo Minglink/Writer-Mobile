@@ -1,5 +1,5 @@
 import * as Clipboard from "expo-clipboard";
-import React, { useMemo, useState } from "react";
+import React, { useDeferredValue, useMemo, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -26,8 +26,6 @@ export const EditorScreen: React.FC = () => {
     tokens,
     activeBook,
     treeNodes,
-    selectedStage,
-    setSelectedStage,
     selectedNode,
     selectNode,
     selectedTabKey,
@@ -58,6 +56,8 @@ export const EditorScreen: React.FC = () => {
   const s = tokens.uiScale;
 
   const [viewMode, setViewMode] = useState<"edit" | "preview">("edit");
+  const selectedStage = selectedNode?.stage ?? "manuscript";
+  const [drawerStage, setDrawerStage] = useState<LongStageId>(selectedStage);
   const [treeVisible, setTreeVisible] = useState(false);
   const [aiVisible, setAiVisible] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -91,10 +91,10 @@ export const EditorScreen: React.FC = () => {
   }, [activeBook, state.conversationsByBookId]);
 
   const stageFilteredNodes = useMemo(() => {
-    if (!activeBook) return [];
+    if (!treeVisible || !activeBook) return [];
     if (activeBook.spaceType !== "long") return treeNodes;
-    return treeNodes.filter((n) => n.stage === selectedStage);
-  }, [activeBook, treeNodes, selectedStage]);
+    return treeNodes.filter((n) => n.stage === drawerStage);
+  }, [activeBook, treeNodes, drawerStage, treeVisible]);
 
   const matchCount = useMemo(() => {
     if (!findQuery.trim() || !activeFileContent) return 0;
@@ -107,9 +107,11 @@ export const EditorScreen: React.FC = () => {
     [bookSearchQuery, searchCurrentBook]
   );
 
+  const deferredContent = useDeferredValue(activeFileContent);
+  const auditContent = auditModalOpen ? activeFileContent : deferredContent;
   const auditReport = useMemo(
-    () => runManuscriptAudit(activeFileContent),
-    [activeFileContent]
+    () => runManuscriptAudit(auditContent),
+    [auditContent]
   );
 
   const activeWorldCategoryId = useMemo(() => {
@@ -137,10 +139,12 @@ export const EditorScreen: React.FC = () => {
   };
 
   const handleSelectStage = (stage: LongStageId) => {
-    setSelectedStage(stage);
+    if (selectedStage === stage) return;
     const firstInStage = treeNodes.find((n) => n.stage === stage);
-    if (firstInStage) {
-      selectNode(firstInStage.id);
+    if (firstInStage) selectNode(firstInStage.id);
+    else {
+      setDrawerStage(stage);
+      setTreeVisible(true);
     }
   };
 
@@ -204,7 +208,10 @@ export const EditorScreen: React.FC = () => {
         ]}
       >
         <Pressable
-          onPress={() => setTreeVisible(true)}
+          onPress={() => {
+            setDrawerStage(selectedStage);
+            setTreeVisible(true);
+          }}
           style={[
             styles.headerActionBtn,
             {
@@ -339,10 +346,7 @@ export const EditorScreen: React.FC = () => {
               ]}
             >
               {selectedNode.tabs.map((tab) => {
-                const isSel =
-                  tab.key === selectedTabKey ||
-                  (selectedNode.tabs.every((t) => t.key !== selectedTabKey) &&
-                    tab.key === selectedNode.tabs[0].key);
+                const isSel = tab.key === selectedTabKey;
                 return (
                   <Pressable
                     key={tab.key}
@@ -693,6 +697,7 @@ export const EditorScreen: React.FC = () => {
             {activeFileTitle}
           </Text>
           <TextInput
+            key={activeFilePath}
             value={activeFileContent}
             onChangeText={editActiveFile}
             multiline
@@ -783,7 +788,7 @@ export const EditorScreen: React.FC = () => {
             color: tokens.textSecondary,
           }}
         >
-          本章 {wordCount.toLocaleString()} 字
+          当前 {wordCount.toLocaleString()} 字
         </Text>
         <Text
           numberOfLines={1}
@@ -795,17 +800,18 @@ export const EditorScreen: React.FC = () => {
             marginHorizontal: 8,
           }}
         >
-          {activeFilePath}
+          {activeFileTitle}
         </Text>
         <Text
           style={{
             fontSize: Math.round(11 * s),
             color:
+              saveStatus === "failed" ? tokens.dangerText :
               saveStatus === "saved" ? tokens.success : tokens.textSecondary,
             fontWeight: "500",
           }}
         >
-          {saveStatus === "saved" ? "● 已原子保存" : "◌ 写入中…"}
+          {saveStatus === "failed" ? "● 未保存" : saveStatus === "saved" ? "● 已保存" : "◌ 保存中"}
         </Text>
       </View>
 
@@ -884,11 +890,11 @@ export const EditorScreen: React.FC = () => {
                 ]}
               >
                 {LONG_STAGE_META.map((st) => {
-                  const on = st.id === selectedStage;
+                  const on = st.id === drawerStage;
                   return (
                     <Pressable
                       key={st.id}
-                      onPress={() => setSelectedStage(st.id)}
+                      onPress={() => setDrawerStage(st.id)}
                       style={[
                         styles.drawerStageBtn,
                         {
@@ -922,6 +928,7 @@ export const EditorScreen: React.FC = () => {
             >
               {stageFilteredNodes.map((node) => {
                 const isSelected = node.id === selectedNode?.id;
+                const subtitle = node.subtitle;
                 return (
                   <Pressable
                     key={node.id}
@@ -954,14 +961,14 @@ export const EditorScreen: React.FC = () => {
                     >
                       {node.title}
                     </Text>
-                    {node.subtitle && (
+                    {subtitle && (
                       <Text
                         style={{
                           fontSize: Math.round(11 * s),
                           color: tokens.textTertiary,
                         }}
                       >
-                        {node.subtitle}
+                        {subtitle}
                       </Text>
                     )}
                   </Pressable>
@@ -977,7 +984,7 @@ export const EditorScreen: React.FC = () => {
               ]}
             >
               {activeBook.spaceType === "long" &&
-              selectedStage === "characters" ? (
+              drawerStage === "characters" ? (
                 <View style={{ gap: 6 }}>
                   <ScrollView
                     horizontal
@@ -1054,7 +1061,7 @@ export const EditorScreen: React.FC = () => {
                   </View>
                 </View>
               ) : activeBook.spaceType === "long" &&
-                selectedStage === "worldbuilding" ? (
+                drawerStage === "worldbuilding" ? (
                 <View style={{ flexDirection: "row", gap: 6 }}>
                   <TextInput
                     value={newTitleInput}
@@ -1094,7 +1101,7 @@ export const EditorScreen: React.FC = () => {
                   </Pressable>
                 </View>
               ) : activeBook.spaceType === "long" &&
-                selectedStage === "plot" ? (
+                drawerStage === "plot" ? (
                 <View style={{ flexDirection: "row", gap: 6 }}>
                   <TextInput
                     value={newTitleInput}

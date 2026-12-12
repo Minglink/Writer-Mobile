@@ -1,3 +1,5 @@
+import { changeAccountStatus, resolveAccount } from "../core/model-accounts";
+import type { AccountStatus } from "../core/types";
 import React, {
   createContext,
   useCallback,
@@ -7,7 +9,8 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useColorScheme } from "react-native";
+import { AppState, Platform, useColorScheme } from "react-native";
+import { createAutosave, type SaveStatus } from "./autosave";
 import {
   callCustomModelText,
   executeCoWriteTurn,
@@ -24,6 +27,7 @@ import {
   createMobileBook,
   type CreateMobileBookInput,
   type DesktopCharacterGroupId,
+  resolveEditorPosition,
   searchAcrossBook,
   updateBookFileAtomic,
 } from "../core/book-factory";
@@ -53,7 +57,6 @@ import type {
   CustomModelConfig,
   DocumentVersionSnapshot,
   LongPacingMode,
-  LongStageId,
   MaterialCategory,
   MaterialItem,
   MobileBookProject,
@@ -65,6 +68,7 @@ import type {
   WritersRoomRoleId,
 } from "../core/types";
 import {
+  bindSyncSpace,
   createRemoteSyncSpace,
   listRemoteSyncSpaces,
   MobileWebDavClient,
@@ -88,14 +92,15 @@ export interface ToastMessage {
 
 interface WriterMobileContextValue {
   ready: boolean;
+  loadFailed: boolean;
+  retryLoad: () => void;
+  retrySave: () => Promise<void>;
   state: PersistedAppState;
   tokens: WriterThemeTokens;
   activeTab: ActiveTabId;
   setActiveTab: (tab: ActiveTabId) => void;
   activeBook: MobileBookProject | null;
   treeNodes: BookTreeNode[];
-  selectedStage: LongStageId;
-  setSelectedStage: (stage: LongStageId) => void;
   selectedNode: BookTreeNode | null;
   selectNode: (nodeId: string) => void;
   selectedTabKey: string;
@@ -104,7 +109,7 @@ interface WriterMobileContextValue {
   activeFilePath: string;
   activeFileTitle: string;
   activeFileContent: string;
-  saveStatus: "saved" | "saving";
+  saveStatus: SaveStatus;
   canUndo: boolean;
   canRedo: boolean;
   undoEdit: () => void;
@@ -158,6 +163,7 @@ interface WriterMobileContextValue {
       apiKey?: string;
     }
   ) => Promise<void>;
+  setAccountStatus: (id: string, status: AccountStatus) => void;
   removeCustomModel: (id: string) => Promise<void>;
   setDefaultModel: (id: string) => void;
   testModel: (id: string) => Promise<void>;
@@ -205,10 +211,16 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
   const systemColorScheme = useColorScheme();
   const [ready, setReady] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTabId>("bookshelf");
-  const [selectedStage, setSelectedStage] = useState<LongStageId>("manuscript");
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [selectedTabKey, setSelectedTabKey] = useState<string>("body");
-  const [saveStatus, setSaveStatus] = useState<"saved" | "saving">("saved");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const retryLoad = useCallback(() => {
+    setLoadFailed(false);
+    setLoadAttempt((attempt) => attempt + 1);
+  }, []);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("saved");
+  const [autosave] = useState(() =>
+    createAutosave(savePersistedStateAtomic, setSaveStatus)
+  );
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const [state, setState] = useState<PersistedAppState>({
@@ -237,7 +249,7 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
     Map<string, { past: string[]; future: string[] }>
   >(new Map());
   const [, bumpHistoryTick] = useState(0);
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef(state);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const notify = useCallback(
@@ -256,42 +268,48 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
 
   useEffect(() => {
     let mounted = true;
-    void loadPersistedState().then(async (loaded) => {
+    const load = async () => {
+      const loaded = await loadPersistedState();
       const pw = await readSecretSecurely(WEBDAV_PASSWORD_SECRET_KEY);
       if (!mounted) return;
-      setState({
+      latest.current = {
         ...loaded,
-        sync: {
-          ...loaded.sync,
-          hasPassword: Boolean(pw),
-        },
-      });
+        sync: { ...loaded.sync, hasPassword: Boolean(pw) },
+      };
+      setState(latest.current);
       setReady(true);
+    };
+    void load().catch(() => {
+      if (mounted) setLoadFailed(true);
     });
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [loadAttempt]);
 
-  const schedulePersist = useCallback((nextState: PersistedAppState) => {
-    setSaveStatus("saving");
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => {
-      void savePersistedStateAtomic(nextState).finally(() => {
-        setSaveStatus("saved");
-      });
-    }, 220);
-  }, []);
+  useEffect(() => {
+    const flush = () => void autosave.flush();
+    const subscription = AppState.addEventListener("change", (status) => {
+      if (status !== "active") flush();
+    });
+    if (Platform.OS === "web") window.addEventListener("pagehide", flush);
+    return () => {
+      subscription.remove();
+      if (Platform.OS === "web") window.removeEventListener("pagehide", flush);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      flush();
+    };
+  }, [autosave]);
 
   const mutateState = useCallback(
     (updater: (prev: PersistedAppState) => PersistedAppState) => {
-      setState((prev) => {
-        const next = updater(prev);
-        schedulePersist(next);
-        return next;
-      });
+      const next = updater(latest.current);
+      if (next === latest.current) return;
+      latest.current = next;
+      setState(next);
+      autosave.schedule(next);
     },
-    [schedulePersist]
+    [autosave]
   );
 
   const tokens = useMemo(
@@ -316,33 +334,12 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
     [activeBook]
   );
 
-  const selectedNode = useMemo(() => {
-    if (treeNodes.length === 0) return null;
-    if (selectedNodeId) {
-      const exact = treeNodes.find((n) => n.id === selectedNodeId);
-      if (exact) return exact;
-    }
-    if (activeBook?.spaceType === "long") {
-      const inStage = treeNodes.find((n) => n.stage === selectedStage);
-      if (inStage) return inStage;
-    }
-    return (
-      treeNodes.find(
-        (n) =>
-          n.primaryPath.endsWith("/body.md") ||
-          n.primaryPath.endsWith(".body.md")
-      ) ?? treeNodes[0]
-    );
-  }, [treeNodes, selectedNodeId, activeBook?.spaceType, selectedStage]);
-
-  const activeTabObj = useMemo(() => {
-    if (!selectedNode) return null;
-    return (
-      selectedNode.tabs.find((t) => t.key === selectedTabKey) ??
-      selectedNode.tabs[0] ??
-      null
-    );
-  }, [selectedNode, selectedTabKey]);
+  const position = activeBook ? state.editorByBookId?.[activeBook.id] : undefined;
+  const { node: selectedNode, tab: activeTabObj } = useMemo(
+    () => resolveEditorPosition(treeNodes, position),
+    [treeNodes, position]
+  );
+  const selectedTabKey = activeTabObj?.key ?? "";
 
   const activeFilePath = activeTabObj?.path ?? "";
   const activeFileTitle = selectedNode
@@ -370,27 +367,34 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
   const canUndo = Boolean(fileHistory && fileHistory.past.length > 0);
   const canRedo = Boolean(fileHistory && fileHistory.future.length > 0);
 
+  const activeBookId = activeBook?.id;
   const selectNode = useCallback(
-    (nodeId: string) => {
-      setSelectedNodeId(nodeId);
-      const target = treeNodes.find((n) => n.id === nodeId);
-      if (target) {
-        if (target.stage) setSelectedStage(target.stage);
-        setSelectedTabKey(target.tabs[0]?.key ?? "body");
-      }
+    (nodeId: string, tabKey = "body") => {
+      if (!activeBookId) return;
+      mutateState((prev) => ({
+        ...prev,
+        editorByBookId: {
+          ...prev.editorByBookId,
+          [activeBookId]: { nodeId, tabKey },
+        },
+      }));
     },
-    [treeNodes]
+    [activeBookId, mutateState]
+  );
+
+  const setSelectedTabKey = useCallback(
+    (tabKey: string) => {
+      if (selectedNode) selectNode(selectedNode.id, tabKey);
+    },
+    [selectNode, selectedNode]
   );
 
   const jumpToFile = useCallback(
     (nodeId: string, tabKey: string) => {
-      const target = treeNodes.find((n) => n.id === nodeId);
-      if (target?.stage) setSelectedStage(target.stage);
-      setSelectedNodeId(nodeId);
-      setSelectedTabKey(tabKey);
+      selectNode(nodeId, tabKey);
       setActiveTab("editor");
     },
-    [treeNodes]
+    [selectNode]
   );
 
   const editBookFileByPath = useCallback(
@@ -520,9 +524,6 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
         books: [book, ...prev.books],
         activeBookId: book.id,
       }));
-      setSelectedStage("manuscript");
-      setSelectedNodeId(null);
-      setSelectedTabKey("body");
       setActiveTab("editor");
       notify(`已创建《${book.title}》并生成标准工程目录`, "success");
       return book;
@@ -531,16 +532,11 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const openBook = useCallback((bookId: string) => {
-    setState((prev) => {
-      const next = { ...prev, activeBookId: bookId };
-      void savePersistedStateAtomic(next);
-      return next;
-    });
-    setSelectedStage("manuscript");
-    setSelectedNodeId(null);
-    setSelectedTabKey("body");
+    mutateState((prev) =>
+      prev.activeBookId === bookId ? prev : { ...prev, activeBookId: bookId }
+    );
     setActiveTab("editor");
-  }, []);
+  }, [mutateState]);
 
   const deleteBook = useCallback(
     (bookId: string) => {
@@ -548,9 +544,12 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
         const remaining = prev.books.filter((b) => b.id !== bookId);
         const nextConversations = { ...prev.conversationsByBookId };
         delete nextConversations[bookId];
+        const editorByBookId = { ...prev.editorByBookId };
+        delete editorByBookId[bookId];
         return {
           ...prev,
           books: remaining,
+          editorByBookId,
           activeBookId:
             prev.activeBookId === bookId
               ? (remaining[0]?.id ?? null)
@@ -676,10 +675,11 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       mutateState((prev) => ({
         ...prev,
         books: prev.books.map((b) => (b.id === activeBook.id ? nextBook : b)),
+        editorByBookId: {
+          ...prev.editorByBookId,
+          [activeBook.id]: { nodeId: createdNodeId, tabKey: "body" },
+        },
       }));
-      if (activeBook.spaceType === "long") setSelectedStage("manuscript");
-      setSelectedNodeId(createdNodeId);
-      setSelectedTabKey("body");
       notify("已新建目录单元", "success");
     },
     [activeBook, mutateState, notify]
@@ -696,10 +696,11 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       mutateState((prev) => ({
         ...prev,
         books: prev.books.map((b) => (b.id === activeBook.id ? nextBook : b)),
+        editorByBookId: {
+          ...prev.editorByBookId,
+          [activeBook.id]: { nodeId: createdNodeId, tabKey: "profile" },
+        },
       }));
-      setSelectedStage("characters");
-      setSelectedNodeId(createdNodeId);
-      setSelectedTabKey("profile");
       notify(`已创建人物卡「${name.trim() || "新角色"}」`, "success");
     },
     [activeBook, mutateState, notify]
@@ -716,10 +717,11 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       mutateState((prev) => ({
         ...prev,
         books: prev.books.map((b) => (b.id === activeBook.id ? nextBook : b)),
+        editorByBookId: {
+          ...prev.editorByBookId,
+          [activeBook.id]: { nodeId: `wb:${categoryId}`, tabKey },
+        },
       }));
-      setSelectedStage("worldbuilding");
-      setSelectedNodeId(`wb:${categoryId}`);
-      setSelectedTabKey(tabKey);
       notify(`已新增世界观条目「${title.trim() || "新设定"}」`, "success");
     },
     [activeBook, mutateState, notify]
@@ -735,10 +737,11 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       mutateState((prev) => ({
         ...prev,
         books: prev.books.map((b) => (b.id === activeBook.id ? nextBook : b)),
+        editorByBookId: {
+          ...prev.editorByBookId,
+          [activeBook.id]: { nodeId: createdNodeId, tabKey: "body" },
+        },
       }));
-      setSelectedStage("plot");
-      setSelectedNodeId(createdNodeId);
-      setSelectedTabKey("body");
       notify(`已新增故事情节「${title.trim() || "新情节"}」`, "success");
     },
     [activeBook, mutateState, notify]
@@ -758,9 +761,11 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       mutateState((prev) => ({
         ...prev,
         books: prev.books.map((b) => (b.id === activeBook.id ? nextBook : b)),
+        editorByBookId: {
+          ...prev.editorByBookId,
+          [activeBook.id]: { nodeId: createdNodeId, tabKey: "card" },
+        },
       }));
-      setSelectedNodeId(createdNodeId);
-      setSelectedTabKey("card");
       notify(`已新增文献/证据卡 [${params.citeKey}]`, "success");
     },
     [activeBook, mutateState, notify]
@@ -872,6 +877,13 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     ) => {
       const id = config.id ?? createStableId("model");
+      const existing = latest.current.models.find((m) => m.id === id);
+      if (config.id && (!existing || existing.status === "trashed")) {
+        throw new Error("账号已移除，请重新选择");
+      }
+      if (existing && (existing.baseUrl !== config.baseUrl || existing.api !== config.api)) {
+        throw new Error("更换接口请新建账号并重新填写密钥");
+      }
       let hasApiKey = false;
       if (config.apiKey && config.apiKey.trim()) {
         await saveSecretSecurely(modelSecretKey(id), config.apiKey.trim());
@@ -881,7 +893,12 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
         hasApiKey = Boolean(existingKey);
       }
 
+      if (!hasApiKey) throw new Error("请填写 API Key");
       const record: CustomModelConfig = {
+        group: config.group?.trim(),
+        note: config.note?.trim(),
+        status: existing?.status ?? "active",
+        lastUsedAt: existing?.lastUsedAt,
         id,
         label: config.label.trim(),
         provider: config.provider.trim() || "Custom",
@@ -902,26 +919,33 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
         return {
           ...prev,
           models: nextModels,
-          defaultModelId: prev.defaultModelId ?? id,
+          defaultModelId: prev.models.length === 0 ? id : prev.defaultModelId,
         };
       });
-      notify(`模型「${record.label}」已加密保存`, "success");
+      notify(`账号「${record.label}」已保存`, "success");
+    },
+    [mutateState, notify]
+  );
+
+  const setAccountStatus = useCallback(
+    (id: string, status: AccountStatus) => {
+      mutateState((prev) => changeAccountStatus(prev, id, status));
+      notify(status === "trashed" ? "已移入回收站，密钥保留在本机" :
+        status === "active" ? "账号已启用" : "账号已停用");
     },
     [mutateState, notify]
   );
 
   const removeCustomModel = useCallback(
     async (id: string) => {
+      if (!latest.current.models.some((m) => m.id === id && m.status === "trashed")) return;
       await deleteSecretSecurely(modelSecretKey(id));
       mutateState((prev) => {
         const remaining = prev.models.filter((m) => m.id !== id);
         return {
           ...prev,
           models: remaining,
-          defaultModelId:
-            prev.defaultModelId === id
-              ? (remaining[0]?.id ?? null)
-              : prev.defaultModelId,
+          defaultModelId: prev.defaultModelId === id ? null : prev.defaultModelId,
         };
       });
       notify("模型配置与本机加密密钥已移除", "info");
@@ -931,43 +955,53 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const setDefaultModel = useCallback(
     (id: string) => {
+      if (!resolveAccount(latest.current, id)) return;
       mutateState((prev) => ({ ...prev, defaultModelId: id }));
-      notify("已设为全局默认模型", "success");
+      notify("已设为默认写作账号", "success");
     },
     [mutateState, notify]
   );
 
+  const recordUsage = useCallback((id: string) => {
+    const lastUsedAt = new Date().toISOString();
+    mutateState((prev) => ({
+      ...prev,
+      models: prev.models.map((m) => m.id === id ? { ...m, lastUsedAt } : m),
+    }));
+  }, [mutateState]);
+
   const testModel = useCallback(
     async (id: string) => {
-      const target = state.models.find((m) => m.id === id);
+      const target = resolveAccount(latest.current, id);
       if (!target) return;
       const apiKey = await readSecretSecurely(modelSecretKey(id));
       if (!apiKey) {
         notify("未读取到 API Key，请重新填写并保存", "warning");
         return;
       }
+      if (resolveAccount(latest.current, id) !== target) return;
       const reply = await testCustomModelConnection(target, apiKey);
       notify(`连通性校验通过：${reply}`, "success");
     },
-    [state.models, notify]
+    [notify]
   );
 
   const askActiveModelRaw = useCallback(
     async (systemPrompt: string, userPrompt: string): Promise<string | null> => {
-      const chosenModel =
-        state.models.find((m) => m.id === state.defaultModelId) ??
-        state.models[0];
+      const chosenModel = resolveAccount(latest.current);
       if (!chosenModel) return null;
       const apiKey = await readSecretSecurely(modelSecretKey(chosenModel.id));
-      if (!apiKey) return null;
-      return await callCustomModelText({
+      if (!apiKey || resolveAccount(latest.current) !== chosenModel) return null;
+      const result = await callCustomModelText({
         model: chosenModel,
         apiKey,
         systemPrompt,
         userPrompt,
       });
+      recordUsage(chosenModel.id);
+      return result;
     },
-    [state.models, state.defaultModelId]
+    [recordUsage]
   );
 
   const sendCoWritePrompt = useCallback(
@@ -980,13 +1014,10 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       modelId?: string;
     }) => {
       if (!activeBook || !activeFilePath) return;
-      const chosenModel =
-        state.models.find(
-          (m) => m.id === (params.modelId ?? state.defaultModelId)
-        ) ?? state.models[0];
+      const chosenModel = resolveAccount(latest.current, params.modelId);
 
       if (!chosenModel) {
-        notify("请先在「设置 → 自定义模型」接入至少一个模型", "warning");
+        notify("请在「设置 → 模型账号」启用并选择写作账号", "warning");
         return;
       }
       const apiKey = await readSecretSecurely(modelSecretKey(chosenModel.id));
@@ -995,6 +1026,10 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
+      if (resolveAccount(latest.current, params.modelId) !== chosenModel) {
+        notify("账号已变更，请重新选择", "warning");
+        return;
+      }
       const mountedSkills = state.skills.filter((s) =>
         params.mountedSkillIds.includes(s.id)
       );
@@ -1043,6 +1078,7 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
           apiKey,
         });
 
+        recordUsage(chosenModel.id);
         const assistantMsg: ConversationMessage = {
           id: createStableId("msg"),
           role: "assistant",
@@ -1094,8 +1130,7 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       activeBook,
       activeFilePath,
       activeFileTitle,
-      state.models,
-      state.defaultModelId,
+      recordUsage,
       state.skills,
       state.materials,
       mutateState,
@@ -1351,7 +1386,21 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const saveSyncConfig = useCallback(
     async (config: WebDavSyncConfig, password?: string) => {
-      let hasPw = state.sync.hasPassword;
+      const previous = latest.current.sync;
+      const normalized = {
+        ...config,
+        endpoint: config.endpoint.trim().replace(/\/+$/, ""),
+        username: config.username.trim(),
+        directory: config.directory.trim() || "WriterSync",
+        deviceName: config.deviceName.trim() || "Writer Android",
+      };
+      let hasPw = previous.hasPassword;
+      if (hasPw && !password?.trim() && (
+        previous.config?.endpoint !== normalized.endpoint ||
+        previous.config.username !== normalized.username
+      )) {
+        throw new Error("更换 WebDAV 地址或账号后请重新填写应用密码。");
+      }
       if (password !== undefined && password.trim().length > 0) {
         await saveSecretSecurely(WEBDAV_PASSWORD_SECRET_KEY, password.trim());
         hasPw = true;
@@ -1359,24 +1408,16 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       mutateState((prev) => ({
         ...prev,
         sync: {
-          ...prev.sync,
-          config: {
-            ...config,
-            endpoint: config.endpoint.trim().replace(/\/+$/, ""),
-            username: config.username.trim(),
-            directory: config.directory.trim() || "WriterSync",
-            deviceName: config.deviceName.trim() || "Writer Android",
-          },
+          ...bindSyncSpace(prev.sync, normalized),
           hasPassword: hasPw,
         },
       }));
-      notify("WebDAV 同步配置已安全保存", "success");
     },
-    [state.sync.hasPassword, mutateState, notify]
+    [mutateState]
   );
 
   const testWebDav = useCallback(async (): Promise<SyncSpaceWire[]> => {
-    const cfg = state.sync.config;
+    const cfg = latest.current.sync.config;
     if (!cfg) throw new Error("请先填写并保存 WebDAV 连接配置。");
     const pw = await readSecretSecurely(WEBDAV_PASSWORD_SECRET_KEY);
     if (!pw) throw new Error("请填写 WebDAV 应用密码并保存。");
@@ -1385,33 +1426,32 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
     const spaces = await listRemoteSyncSpaces(client);
     notify(`WebDAV 连接正常，发现 ${spaces.length} 个同步空间`, "success");
     return spaces;
-  }, [state.sync.config, notify]);
+  }, [notify]);
 
   const createWebDavSpace = useCallback(
     async (name: string): Promise<SyncSpaceWire> => {
-      const cfg = state.sync.config;
+      const cfg = latest.current.sync.config;
       if (!cfg) throw new Error("请先保存 WebDAV 连接配置。");
       const pw = await readSecretSecurely(WEBDAV_PASSWORD_SECRET_KEY);
       if (!pw) throw new Error("请先保存 WebDAV 应用密码。");
       const client = new MobileWebDavClient(cfg, pw);
       const created = await createRemoteSyncSpace(client, name);
+      if (latest.current.sync.config !== cfg) {
+        throw new Error("同步配置已变动，请重新选择空间。");
+      }
       mutateState((prev) => ({
         ...prev,
-        sync: {
-          ...prev.sync,
-          config: prev.sync.config
-            ? { ...prev.sync.config, spaceId: created.id }
-            : null,
-        },
+        sync: bindSyncSpace(prev.sync, { ...cfg, spaceId: created.id }),
       }));
       notify(`已创建并绑定同步空间「${created.name}」`, "success");
       return created;
     },
-    [state.sync.config, mutateState, notify]
+    [mutateState, notify]
   );
 
   const syncNow = useCallback(async () => {
-    const cfg = state.sync.config;
+    const start = latest.current;
+    const cfg = start.sync.config;
     if (!cfg || !cfg.spaceId) {
       throw new Error("请先选择或创建一个同步空间。");
     }
@@ -1422,12 +1462,19 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
     const client = new MobileWebDavClient(cfg, pw);
     const result = await runBidirectionalWebDavSync({
       client,
-      books: state.books,
-      materials: state.materials,
-      skills: state.skills,
-      syncState: state.sync,
+      books: start.books,
+      materials: start.materials,
+      skills: start.skills,
+      syncState: start.sync,
       passwordAvailable: true,
     });
+    const current = latest.current;
+    if (
+      current.books !== start.books || current.materials !== start.materials ||
+      current.skills !== start.skills || current.sync !== start.sync
+    ) {
+      throw new Error("同步期间本地内容有变动，已保留本机修改，请重新同步。");
+    }
     mutateState((prev) => ({
       ...prev,
       books: result.nextBooks,
@@ -1437,19 +1484,20 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       sync: result.nextSyncState,
     }));
     notify(`同步完成：${result.logEntry.summary}`, "success");
-  }, [state.sync, state.books, state.materials, state.skills, mutateState, notify]);
+  }, [mutateState, notify]);
 
   const contextValue = useMemo<WriterMobileContextValue>(
     () => ({
       ready,
+      loadFailed,
+      retryLoad,
+      retrySave: autosave.flush,
       state,
       tokens,
       activeTab,
       setActiveTab,
       activeBook,
       treeNodes,
-      selectedStage,
-      setSelectedStage,
       selectedNode,
       selectNode,
       selectedTabKey,
@@ -1487,6 +1535,7 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteSkill,
       saveCustomModel,
       removeCustomModel,
+      setAccountStatus,
       setDefaultModel,
       testModel,
       askActiveModelRaw,
@@ -1504,15 +1553,18 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
     }),
     [
       ready,
+      loadFailed,
+      retryLoad,
+      autosave,
       state,
       tokens,
       activeTab,
       activeBook,
       treeNodes,
-      selectedStage,
       selectedNode,
       selectNode,
       selectedTabKey,
+      setSelectedTabKey,
       jumpToFile,
       activeFilePath,
       activeFileTitle,
@@ -1546,6 +1598,7 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteSkill,
       saveCustomModel,
       removeCustomModel,
+      setAccountStatus,
       setDefaultModel,
       testModel,
       askActiveModelRaw,

@@ -699,6 +699,19 @@ export function createMobileBook(input: CreateMobileBookInput): MobileBookProjec
   };
 }
 
+export function resolveEditorPosition(
+  nodes: BookTreeNode[],
+  position?: { nodeId: string; tabKey: string }
+) {
+  const saved = position && nodes.find((node) => node.id === position.nodeId);
+  const node = saved ?? nodes.find((n) =>
+    n.stage === "manuscript" || n.primaryPath.endsWith(".body.md")
+  ) ?? nodes[0] ?? null;
+  const tab = (saved && saved.tabs.find((t) => t.key === position?.tabKey)) ??
+    node?.tabs[0] ?? null;
+  return { node, tab };
+}
+
 export function buildBookTreeNodes(book: MobileBookProject): BookTreeNode[] {
   if (book.spaceType === "long") {
     const nodes: BookTreeNode[] = [];
@@ -834,12 +847,14 @@ export function buildBookTreeNodes(book: MobileBookProject): BookTreeNode[] {
       (a: any, b: any) =>
         Number(a.narrativeOrder ?? 0) - Number(b.narrativeOrder ?? 0)
     );
+    const chapters = new Map<string, Record<string, { path?: string }>>();
+    for (const chapter of indexData?.chapters ?? []) {
+      chapters.set(chapter.chapterCardId, chapter);
+    }
     for (const card of sortedCards) {
       const cid = String(card.id ?? "");
       const chTitle = String(card.title ?? "未命名章节");
-      const entry = (indexData?.chapters ?? []).find(
-        (c: any) => c.chapterCardId === cid
-      );
+      const entry = chapters.get(cid);
       const cKey = storageKey(cid);
       const bodyPath = String(
         entry?.body?.path ?? `long/chapters/${cKey}/body.md`
@@ -858,13 +873,13 @@ export function buildBookTreeNodes(book: MobileBookProject): BookTreeNode[] {
         entry?.foreshadowingChanges?.path ??
           `long/continuity/chapters/${cid}/foreshadowing-changes.md`
       );
-      const words = countManuscriptWords(book.files[bodyPath] ?? "");
-
       nodes.push({
         id: `chapter:${cid}`,
         entityId: cid,
         title: chTitle,
-        subtitle: `${words} 字`,
+        get subtitle() {
+          return `${countManuscriptWords(book.files[bodyPath] ?? "")} 字`;
+        },
         stage: "manuscript",
         groupLabel: "章节正文",
         primaryPath: bodyPath,
@@ -941,12 +956,13 @@ export function buildBookTreeNodes(book: MobileBookProject): BookTreeNode[] {
       const statePath = String(
         sec.characterState?.path ?? `stages/draft/${secId}.state.md`
       );
-      const words = countManuscriptWords(book.files[bodyPath] ?? "");
       nodes.push({
         id: `sec:${secId}`,
         entityId: secId,
         title: secTitle,
-        subtitle: `${words} 字`,
+        get subtitle() {
+          return `${countManuscriptWords(book.files[bodyPath] ?? "")} 字`;
+        },
         groupLabel: book.spaceType === "short" ? "分节正文" : "分集剧本",
         primaryPath: bodyPath,
         tabs: [
@@ -1031,7 +1047,9 @@ export function buildBookTreeNodes(book: MobileBookProject): BookTreeNode[] {
         id: `acadsec:${sid}`,
         entityId: sid,
         title: stitle,
-        subtitle: `${countManuscriptWords(book.files[bodyPath] ?? "")} 字`,
+        get subtitle() {
+          return `${countManuscriptWords(book.files[bodyPath] ?? "")} 字`;
+        },
         groupLabel: "论文章节",
         primaryPath: bodyPath,
         tabs: [
@@ -1108,7 +1126,9 @@ export function buildBookTreeNodes(book: MobileBookProject): BookTreeNode[] {
       id: `mysrole:${rid}`,
       entityId: rid,
       title: rname,
-      subtitle: `${countManuscriptWords(book.files[primaryActBody] ?? "")} 字`,
+      get subtitle() {
+        return `${countManuscriptWords(book.files[primaryActBody] ?? "")} 字`;
+      },
       groupLabel: "角色档案与分幕剧本",
       primaryPath: primaryActBody,
       tabs: [

@@ -34,8 +34,31 @@ const NAV_TABS: ReadonlyArray<{
 ];
 
 export const MobileWorkbenchShell: React.FC = () => {
-  const { ready, tokens, activeTab, setActiveTab, toast } = useWriterMobile();
+  const {
+    ready, loadFailed, retryLoad, saveStatus, retrySave,
+    tokens, activeTab, setActiveTab, toast,
+  } = useWriterMobile();
   const s = tokens.uiScale;
+
+  if (loadFailed) {
+    return (
+      <View style={[styles.loadingRoot, { backgroundColor: tokens.surfaceMain, padding: 28 }]}>
+        <Text style={{ color: tokens.textPrimary, fontSize: 18 * s, fontWeight: "600" }}>
+          暂时无法打开本地书案
+        </Text>
+        <Text style={{ color: tokens.textSecondary, marginVertical: 16, fontSize: 14 * s }}>
+          请检查设备存储空间和文件访问权限后重试。原有书稿已保留，请勿清除应用数据。
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={retryLoad}
+          style={{ backgroundColor: tokens.neutralSolid, borderRadius: 8, padding: 14 }}
+        >
+          <Text style={{ color: tokens.neutralSolidContrast, fontSize: 14 * s }}>重新载入</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   if (!ready) {
     return (
@@ -83,7 +106,28 @@ export const MobileWorkbenchShell: React.FC = () => {
       </View>
 
       {/* Non-layout-pushing Floating Toast (per DESIGN.md) */}
-      {toast && (
+      {saveStatus === "failed" ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLiveRegion="assertive"
+          onPress={retrySave}
+          style={[styles.toastWrap, {
+            backgroundColor: tokens.surfaceRaised,
+            borderColor: tokens.danger,
+            bottom: Platform.OS === "android" ? 118 : 100,
+            flexDirection: "row",
+            gap: 12,
+            minHeight: 48,
+          }]}
+        >
+          <Text style={{ flex: 1, color: tokens.dangerText, fontSize: 13 * s }}>
+            修改尚未保存，请检查存储空间后重试。
+          </Text>
+          <Text style={{ color: tokens.accent, fontSize: 14 * s, fontWeight: "600" }}>
+            重试保存
+          </Text>
+        </Pressable>
+      ) : toast && (
         <View
           pointerEvents="none"
           style={[

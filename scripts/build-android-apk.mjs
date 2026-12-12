@@ -4,6 +4,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
@@ -42,30 +43,31 @@ const env = {
 };
 
 // AGP / CMake / Ninja on Windows fail on non-ASCII physical paths (e.g. `Writer手机版本`)
-// and paths > 260 chars. Stage into a short ASCII workspace (`~/wm`) during Gradle build.
+// and paths > 260 chars. Use a short, isolated directory during Gradle builds.
 const hasNonAscii = /[^\x00-\x7F]/.test(rootDir);
 const stageDir =
   process.platform === "win32" && hasNonAscii
-    ? join(homedir(), "wm")
+    ? mkdtempSync(join(homedir(), "wm-"))
     : rootDir;
 
 try {
   if (stageDir !== rootDir) {
     console.log(`>>> Staging project to short ASCII path: ${stageDir}...`);
-    mkdirSync(stageDir, { recursive: true });
     // Robocopy exit codes 0..7 indicate success.
     const rc = spawnSync(
       "robocopy",
       [
         rootDir,
         stageDir,
-        "/MIR",
+        "/E",
         "/MT:16",
         "/NFL",
         "/NDL",
         "/NJH",
         "/NJS",
         "/XD",
+        join(rootDir, ".git"),
+        join(rootDir, ".expo"),
         join(rootDir, "release"),
         join(rootDir, "test"),
         join(rootDir, "dist-web"),
@@ -82,16 +84,27 @@ try {
   }
 
   const androidDir = join(stageDir, "android");
-  if (!existsSync(androidDir)) {
-    console.log(">>> Running expo prebuild --platform android...");
-    const pre = spawnSync("npx", ["expo", "prebuild", "--platform", "android"], {
+  // Windows 的短路径临时目录可能导致 JDK 无法建立 Gradle 的本机通信。
+  if (stageDir !== rootDir) {
+    env.JAVA_TOOL_OPTIONS = [
+      env.JAVA_TOOL_OPTIONS,
+      `"-Djdk.net.unixdomain.tmpdir=${stageDir}"`,
+    ].filter(Boolean).join(" ");
+  }
+  const pkg = JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8"));
+  const { expo } = JSON.parse(readFileSync(join(rootDir, "app.json"), "utf8"));
+  if (expo.version !== pkg.version) throw new Error("Android 与 package.json 版本不一致");
+  const pre = spawnSync(
+    "npx",
+    ["expo", "prebuild", "--platform", "android", "--no-clean", "--no-install"],
+    {
       cwd: stageDir,
       env,
       stdio: "inherit",
       shell: true,
-    });
-    if (pre.status !== 0) process.exit(pre.status ?? 1);
-  }
+    }
+  );
+  if (pre.status !== 0) throw new Error("Android prebuild failed");
   const escapedSdk = sdkDir.replace(/\\/g, "\\\\").replace(/:/g, "\\:");
   writeFileSync(
     join(androidDir, "local.properties"),
@@ -101,7 +114,11 @@ try {
 
   console.log(`>>> Building Android Release APK via Gradle in ${androidDir}...`);
   const gradlew = process.platform === "win32" ? "gradlew.bat" : "./gradlew";
-  const build = spawnSync(gradlew, ["assembleRelease", "--no-daemon"], {
+  const build = spawnSync(gradlew, [
+    "assembleRelease",
+    "-PreactNativeArchitectures=arm64-v8a,x86_64",
+    "--no-daemon",
+  ], {
     cwd: androidDir,
     env,
     stdio: "inherit",
@@ -109,7 +126,7 @@ try {
   });
 
   if (build.status !== 0) {
-    process.exit(build.status ?? 1);
+    throw new Error(`Gradle failed with exit code ${build.status}`);
   }
 
   const apkSource = join(
@@ -128,7 +145,6 @@ try {
   }
 
   mkdirSync(releaseOutDir, { recursive: true });
-  const pkg = JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8"));
   const targetApk = join(releaseOutDir, `Writer-${pkg.version}-android.apk`);
   copyFileSync(apkSource, targetApk);
 

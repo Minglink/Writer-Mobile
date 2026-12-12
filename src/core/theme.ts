@@ -158,7 +158,9 @@ export function resolveThemeTokens(
 
   const surfaceRaised = mixHex(B, F, isDark ? 0.055 : 0.018);
   const accentLuminance = relativeLuminance(accent);
-  const accentContrast = accentLuminance > 0.42 ? "#17191C" : "#FFFFFF";
+  const darkContrast = (accentLuminance + 0.05) / (relativeLuminance("#17191C") + 0.05);
+  const lightContrast = 1.05 / (accentLuminance + 0.05);
+  const accentContrast = darkContrast > lightContrast ? "#17191C" : "#FFFFFF";
 
   // Per DESIGN.md: Primary button in light theme uses neutral dark solid; in dark theme uses accent solid.
   const neutralSolid = isDark ? accent : mixHex(B, F, 0.88);

@@ -1,22 +1,35 @@
 <div align="center">
 
-# Writer Mobile (`v0.2.1`)
+# Writer Mobile（源码 `v0.2.4`）
 
 **《作家 · Writer》Android 手机端 —— 与桌面端 100% 契约互通的本地优先 AI 网文与长篇写作工作台**
 
 *在电脑写完一段，拿起手机无缝接力：五阶段长篇防吃书、七席位编剧室盲演沙盒、五大创作工坊与红绿 Diff 审阅门。*
 
-[![Release](https://img.shields.io/badge/Release-v0.2.1-8B5E34?style=flat-square)](https://github.com/Minglink/Writer/releases/tag/v0.2.1)
-[![Download APK](https://img.shields.io/badge/Android_7.0%2B-下载_Writer--0.2.1--android.apk-3D6F56?style=flat-square&logo=android)](https://github.com/Minglink/Writer/releases/download/v0.2.1/Writer-0.2.1-android.apk)
+[![Release](https://img.shields.io/badge/Release-v0.2.4-8B5E34?style=flat-square)](https://github.com/Minglink/Writer/releases/tag/v0.2.4)
+[![Download APK](https://img.shields.io/badge/Android_7.0%2B-下载_Writer--0.2.4--android.apk-3D6F56?style=flat-square&logo=android)](https://github.com/Minglink/Writer/releases/download/v0.2.4/Writer-0.2.4-android.apk)
 [![Desktop Repo](https://img.shields.io/badge/Desktop_Workbench-Minglink%2FWriter-2C2824?style=flat-square&logo=windows)](https://github.com/Minglink/Writer)
 [![Tech Stack](https://img.shields.io/badge/Expo_58-React_Native_0.88_%2B_TypeScript-2F6668?style=flat-square&logo=react)](./package.json)
 [![QQ 交流群](https://img.shields.io/badge/QQ_交流群-1138597895-2F6668?style=flat-square)](https://github.com/Minglink/Writer#交流与反馈)
 
-[下载 Android APK (`v0.2.1`)](https://github.com/Minglink/Writer/releases/download/v0.2.1/Writer-0.2.1-android.apk) · [Windows 桌面端主仓库 (`Minglink/Writer`)](https://github.com/Minglink/Writer) · [AI 技术交流论坛](https://openorigin.link/) · QQ 交流群：`1138597895`
+[下载 Android APK (`v0.2.4`)](https://github.com/Minglink/Writer/releases/download/v0.2.4/Writer-0.2.4-android.apk) · [Windows 桌面端主仓库 (`Minglink/Writer`)](https://github.com/Minglink/Writer) · [AI 技术交流论坛](https://openorigin.link/) · QQ 交流群：`1138597895`
 
 </div>
 
 ---
+
+## v0.2.4 模型账号
+
+- 进入「设置 → 模型账号」，为同一服务商添加不同名称和密钥的 API 账号。可编辑名称、分组和备注，按状态和关键词查找账号。
+- 编剧室和工坊只使用已启用的账号。停用默认账号不会自动改用其他服务商，请手动选择新的默认账号。
+- 移入回收站会停用账号并保留本机加密密钥。恢复后仍需手动启用，确认永久删除后清除密钥。账号不随书稿同步。
+- 本次 APK 沿用旧版 Android Debug 证书，支持同签名版本覆盖安装。
+
+## v0.2.3 更新
+
+- 书架显示当前章节和片段。点击「继续写作」回到上次打开的章节或章卡，每部作品单独记住位置。
+- 写长篇时按需计算目录字数。切到后台时立即尝试保存，写入失败可原地重试，读取异常会保留原有文件。
+- WebDAV 首次测试连接和同步使用当前填写的配置。切换空间后重新核对待上传内容，发现损坏记录时中止同步。同步期间继续编辑的内容会保留在本机，请按提示再次同步。
 
 ## 界面实拍（Android 17 真机 & 390×844 移动视口）
 
@@ -51,7 +64,7 @@
 
 ## 快速开始与构建
 
-直接下载已签名安装包：[Writer-0.2.1-android.apk](https://github.com/Minglink/Writer/releases/download/v0.2.1/Writer-0.2.1-android.apk)（支持 Android 7.0+，`arm64-v8a` / `x86_64`）。
+直接下载已签名安装包：[Writer-0.2.4-android.apk](https://github.com/Minglink/Writer/releases/download/v0.2.4/Writer-0.2.4-android.apk)（支持 Android 7.0+，`arm64-v8a` / `x86_64`）。
 
 从源码本地开发与打包（需 `Node.js >= 24`、JDK 21、Android SDK）：
 
@@ -63,7 +76,7 @@ npm install          # 安装依赖
 npm run typecheck    # 严格 TypeScript 类型检查
 npm test             # 运行 Vitest 全功能、护栏与桌面端同步夹具测试
 npm start            # 启动 Expo 开发服务器
-npm run build:apk    # 自动执行 prebuild 与 Gradle 编译生成 release/Writer-0.2.1-android.apk
+npm run build:apk    # 自动执行 prebuild 与 Gradle 编译生成 release/Writer-0.2.4-android.apk
 ```
 
 ---

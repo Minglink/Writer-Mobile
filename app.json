@@ -2,7 +2,7 @@
   "expo": {
     "name": "Writer",
     "slug": "writer-mobile",
-    "version": "0.2.1",
+    "version": "0.2.4",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.minglink.writer",
-      "versionCode": 201,
+      "versionCode": 204,
       "adaptiveIcon": {
         "backgroundColor": "#F6F1E4",
         "foregroundImage": "./assets/android-icon-foreground.png"

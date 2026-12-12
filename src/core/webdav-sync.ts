@@ -58,6 +58,27 @@ export interface SyncSpaceWire {
   lastUpdatedAt?: string | null;
 }
 
+export function bindSyncSpace(
+  sync: SyncStateSnapshot,
+  config: WebDavSyncConfig
+): SyncStateSnapshot {
+  const old = sync.config;
+  if (
+    old?.endpoint === config.endpoint &&
+    old.username === config.username &&
+    old.directory === config.directory &&
+    old.spaceId === config.spaceId
+  ) return { ...sync, config };
+  return {
+    ...sync,
+    config,
+    sequence: 0,
+    baselines: {},
+    lastSyncedAt: null,
+    logs: [],
+  };
+}
+
 export type DavFetchFn = typeof fetch;
 
 function decodeXmlEntities(value: string): string {
@@ -157,7 +178,7 @@ export class MobileWebDavClient {
   constructor(
     config: WebDavSyncConfig,
     password: string,
-    private readonly fetcher: DavFetchFn = fetch
+    private readonly fetcher: DavFetchFn = fetch.bind(globalThis)
   ) {
     const cleanEndpoint = config.endpoint.trim().replace(/\/+$/, "");
     const parsedUrl = new URL(`${cleanEndpoint}/`);
@@ -436,6 +457,9 @@ async function uploadPackObjects(
     const objDir = `spaces/${spaceId}/objects/${packHash.slice(0, 2)}`;
     const objPath = `${objDir}/${packHash}.json`;
     const existing = await client.get(objPath);
+    if (existing !== null && sha256Hex(existing) !== packHash) {
+      throw new Error("云端已有内容包损坏，已停止同步，未覆盖原件。");
+    }
     if (existing === null) {
       await client.mkdir(objDir);
       await client.put(objPath, text);
@@ -483,25 +507,38 @@ async function loadRemoteDeviceCommits(
   for (const devId of deviceIds) {
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(devId)) continue;
     const headRaw = await client.get(`${devicesRoot}/${devId}/head.json`);
-    if (!headRaw) continue;
-    try {
-      const head = JSON.parse(headRaw) as {
-        schemaVersion: number;
-        hash: string;
-        sequence: number;
-      };
-      const commitPath = `${devicesRoot}/${devId}/commits/${commitGroupFolder(head.sequence)}/${String(head.sequence).padStart(12, "0")}-${head.hash}.json`;
-      const commitRaw = await client.get(commitPath);
-      if (!commitRaw || sha256Hex(commitRaw) !== head.hash) continue;
-      const commit = JSON.parse(commitRaw) as SyncCommitWire;
-      if (commit.spaceId === spaceId && commit.deviceId === devId) {
-        loaded.push({ deviceId: devId, hash: head.hash, commit });
-      }
-    } catch {
-      // Skip unreadable foreign commit
+    const invalid = new Error("设备同步记录损坏或校验失败，请在桌面端检查同步历史。");
+    if (headRaw === null) {
+      if ((await client.list(`${devicesRoot}/${devId}/commits`)).length) throw invalid;
+      continue;
     }
+    const head = parseSyncRecord(headRaw);
+    if (
+      head?.schemaVersion !== 1 ||
+      typeof head.hash !== "string" || !/^[a-f0-9]{64}$/.test(head.hash) ||
+      !Number.isSafeInteger(head.sequence) || head.sequence < 1
+    ) throw invalid;
+    const commitPath = `${devicesRoot}/${devId}/commits/${commitGroupFolder(head.sequence)}/${String(head.sequence).padStart(12, "0")}-${head.hash}.json`;
+    const commitRaw = await client.get(commitPath);
+    if (!commitRaw || sha256Hex(commitRaw) !== head.hash) throw invalid;
+    const commit: SyncCommitWire = parseSyncRecord(commitRaw);
+    if (
+      commit?.schemaVersion !== 1 || commit.spaceId !== spaceId ||
+      commit.deviceId !== devId || commit.sequence !== head.sequence ||
+      !commit.items || typeof commit.items !== "object" || Array.isArray(commit.items) ||
+      Object.entries(commit.items).some(([key, rev]) => !rev || key !== `${rev.kind}:${rev.id}`)
+    ) throw invalid;
+    loaded.push({ deviceId: devId, hash: head.hash, commit });
   }
   return loaded;
+}
+
+function parseSyncRecord(raw: string) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
 }
 
 export interface BidirectionalSyncResult {

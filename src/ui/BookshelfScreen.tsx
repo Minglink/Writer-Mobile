@@ -26,6 +26,9 @@ import { CreateBookModal } from "./CreateBookModal";
 export const BookshelfScreen: React.FC = () => {
   const {
     state,
+    activeBook,
+    activeFileTitle,
+    activeFileContent,
     tokens,
     openBook,
     deleteBook,
@@ -46,23 +49,25 @@ export const BookshelfScreen: React.FC = () => {
   const [posTropes, setPosTropes] = useState<string[]>([]);
   const [transitionNote, setTransitionNote] = useState("");
 
-  const filteredBooks = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return state.books.filter((b) => {
-      if (spaceFilter !== "all" && b.spaceType !== spaceFilter) return false;
-      if (!q) return true;
-      return (
-        b.title.toLowerCase().includes(q) ||
-        b.genre.toLowerCase().includes(q) ||
-        b.tropes.some((t) => t.toLowerCase().includes(q))
-      );
-    });
-  }, [state.books, spaceFilter, search]);
+  const shelf = useMemo(() => {
+    const books = state.books.map((book) => ({
+      book,
+      words: countBookTotalWords(book),
+    }));
+    books.sort((a, b) => b.book.updatedAt.localeCompare(a.book.updatedAt));
+    return { books, total: books.reduce((sum, item) => sum + item.words, 0) };
+  }, [state.books]);
 
-  const totalAllWords = useMemo(
-    () => state.books.reduce((acc, b) => acc + countBookTotalWords(b), 0),
-    [state.books]
-  );
+  const query = search.trim().toLowerCase();
+  const filteredBooks = shelf.books.filter(({ book }) => {
+    if (spaceFilter !== "all" && book.spaceType !== spaceFilter) return false;
+    return !query || [book.title, book.genre, ...book.tropes].some(
+      (value) => value.toLowerCase().includes(query)
+    );
+  });
+  const current = filteredBooks.findIndex(({ book }) => book === activeBook);
+  if (current > 0) filteredBooks.unshift(...filteredBooks.splice(current, 1));
+  const excerpt = activeFileContent.slice(0, 180).trim().replace(/\s+/g, " ");
 
   const openPositioningModal = (book: MobileBookProject) => {
     setPositioningBook(book);
@@ -77,163 +82,79 @@ export const BookshelfScreen: React.FC = () => {
 
   return (
     <View style={[styles.root, { backgroundColor: tokens.surfaceMain }]}>
-      {/* Top Literary Header */}
-      <View
-        style={[
-          styles.topBar,
-          { borderBottomColor: tokens.themeLineSoft },
-        ]}
-      >
-        <View style={{ flex: 1 }}>
-          <Text
-            style={{
-              fontSize: Math.round(10 * s),
-              letterSpacing: 1.4,
-              color: tokens.textTertiary,
-              fontWeight: "600",
-            }}
-          >
-            WRITER · 本地优先写作案头
+      <View style={[styles.topBar, { borderBottomColor: tokens.themeLineSoft }]}>
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={{ fontSize: 11 * s, letterSpacing: 2, color: tokens.accent, fontWeight: "600" }}>
+            WRITER
           </Text>
-          <Text
-            style={{
-              fontSize: Math.round(21 * s),
-              fontWeight: "600",
-              color: tokens.textPrimary,
-              marginTop: 2,
-            }}
-          >
+          <Text style={{ fontSize: 23 * s, fontWeight: "700", color: tokens.textPrimary }}>
             我的书架
           </Text>
         </View>
         <Pressable
+          accessibilityRole="button"
           onPress={() => setCreateVisible(true)}
-          style={[
-            styles.newBookBtn,
-            { backgroundColor: tokens.neutralSolid },
-          ]}
+          style={[styles.newBookBtn, { backgroundColor: tokens.neutralSolid }]}
         >
-          <Text
-            style={{
-              color: tokens.neutralSolidContrast,
-              fontSize: Math.round(12.5 * s),
-              fontWeight: "600",
-            }}
-          >
+          <Text style={{ color: tokens.neutralSolidContrast, fontSize: 13 * s, fontWeight: "600" }}>
             + 新建书籍
           </Text>
         </Pressable>
       </View>
 
       <ScrollView
-        contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 32 }}
+        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 32 }}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
       >
-        {/* Summary Strip */}
-        <View
-          style={[
-            styles.summaryStrip,
-            {
-              backgroundColor: tokens.surfaceRaised,
-              borderColor: tokens.themeLineSoft,
-            },
-          ]}
-        >
-          <View>
-            <Text
-              style={{
-                fontSize: Math.round(11 * s),
-                color: tokens.textTertiary,
-              }}
-            >
-              本地存稿总量
-            </Text>
-            <Text
-              style={{
-                fontSize: Math.round(18 * s),
-                fontWeight: "600",
-                color: tokens.textPrimary,
-                marginTop: 2,
-              }}
-            >
-              {state.books.length} 部作品 · {totalAllWords.toLocaleString()} 字
-            </Text>
-          </View>
-          <Pressable
-            onPress={() => setActiveTab("sync")}
-            style={[
-              styles.syncQuickBtn,
-              {
-                backgroundColor: tokens.surfaceMuted,
-                borderColor: tokens.themeLine,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                fontSize: Math.round(11.5 * s),
-                color: tokens.textSecondary,
-                fontWeight: "500",
-              }}
-            >
-              {state.sync.lastSyncedAt ? "已连双端同步" : "连接电脑同步"}
+        <View style={styles.summaryStrip}>
+          <Text style={{ fontSize: 13 * s, color: tokens.textSecondary }}>
+            {state.books.length} 部作品 · {shelf.total.toLocaleString()} 字
+          </Text>
+          <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setActiveTab("sync")}>
+            <Text style={{ fontSize: 13 * s, color: tokens.accent, fontWeight: "500" }}>
+              {state.sync.lastSyncedAt ? "查看同步记录" : "连接电脑同步"} →
             </Text>
           </Pressable>
         </View>
 
-        {/* Search Input */}
-        <TextInput
-          value={search}
-          onChangeText={setSearch}
-          placeholder="搜索书名、题材赛道或流派标签……"
-          placeholderTextColor={tokens.textTertiary}
-          style={[
-            styles.searchBox,
-            {
-              backgroundColor: tokens.surfaceMuted,
-              borderColor: tokens.themeLineSoft,
-              color: tokens.textPrimary,
-              fontSize: Math.round(13 * s),
-            },
-          ]}
-        />
+        <View style={[styles.searchBox, { backgroundColor: tokens.surfaceMuted, borderColor: tokens.themeLine }]}>
+          <TextInput
+            accessibilityLabel="搜索作品"
+            value={search}
+            onChangeText={setSearch}
+            returnKeyType="search"
+            placeholder="搜索书名、题材或标签"
+            placeholderTextColor={tokens.textSecondary}
+            style={{ flex: 1, color: tokens.textPrimary, fontSize: 14 * s, paddingVertical: 10 }}
+          />
+          {search.length > 0 && (
+            <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setSearch("")}>
+              <Text style={{ color: tokens.accent, fontSize: 13 * s }}>清空</Text>
+            </Pressable>
+          )}
+        </View>
 
-        {/* Space Filter Row */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 6 }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ gap: 5, flexGrow: 1, justifyContent: "space-between" }}
         >
-          {(
-            [
-              ["all", "全部空间"],
-              ...CREATIVE_SPACES.map((sp) => [sp.id, sp.label] as const),
-            ] as const
-          ).map(([id, label]) => {
+          {([
+            ["all", "全部"], ["long", "长篇"], ["short", "短篇"],
+            ["script", "剧本"], ["academic", "学术"], ["mystery", "剧本杀"],
+          ] as const).map(([id, label]) => {
             const active = spaceFilter === id;
             return (
               <Pressable
                 key={id}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
                 onPress={() => setSpaceFilter(id)}
-                style={[
-                  styles.filterPill,
-                  {
-                    backgroundColor: active
-                      ? tokens.surfaceSelected
-                      : tokens.surfaceMuted,
-                    borderColor: active
-                      ? tokens.themeLine
-                      : tokens.themeLineSoft,
-                  },
-                ]}
+                style={[styles.filterPill, { backgroundColor: active ? tokens.accentSoft : "transparent" }]}
               >
-                <Text
-                  style={{
-                    fontSize: Math.round(12 * s),
-                    fontWeight: active ? "600" : "400",
-                    color: active ? tokens.textPrimary : tokens.textSecondary,
-                  }}
-                >
+                <Text style={{ fontSize: 13 * s, fontWeight: active ? "600" : "400", color: active ? tokens.accent : tokens.textSecondary }}>
                   {label}
                 </Text>
               </Pressable>
@@ -241,200 +162,103 @@ export const BookshelfScreen: React.FC = () => {
           })}
         </ScrollView>
 
-        {/* Book Cards */}
         {filteredBooks.length === 0 ? (
-          <View
-            style={[
-              styles.emptyCard,
-              {
-                backgroundColor: tokens.surfaceRaised,
-                borderColor: tokens.themeLineSoft,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                fontSize: Math.round(14 * s),
-                fontWeight: "600",
-                color: tokens.textPrimary,
-              }}
-            >
-              暂无匹配作品
+          <View style={[styles.emptyCard, { backgroundColor: tokens.surfaceRaised, borderColor: tokens.themeLineSoft }]}>
+            <Text style={{ fontSize: 16 * s, fontWeight: "600", color: tokens.textPrimary }}>
+              {state.books.length ? "没有找到匹配的作品" : "书架还是空的"}
             </Text>
-            <Text
-              style={{
-                fontSize: Math.round(12.5 * s),
-                color: tokens.textSecondary,
-                marginTop: 6,
-                textAlign: "center",
-              }}
-            >
-              点击右上角「+ 新建书籍」开启新书，或前往「同步」拉取桌面端作品。
+            <Text style={{ fontSize: 13 * s, color: tokens.textSecondary, marginVertical: 10, textAlign: "center" }}>
+              {state.books.length ? "试试其他书名、题材或标签。" : "新建作品，或从电脑同步已有书稿。"}
             </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                if (!state.books.length) return setCreateVisible(true);
+                setSearch("");
+                setSpaceFilter("all");
+              }}
+              style={[styles.newBookBtn, { backgroundColor: tokens.neutralSolid }]}
+            >
+              <Text style={{ fontSize: 13 * s, color: tokens.neutralSolidContrast }}>
+                {state.books.length ? "查看全部作品" : "新建第一部作品"}
+              </Text>
+            </Pressable>
           </View>
-        ) : (
-          filteredBooks.map((book) => {
-            const wordCount = countBookTotalWords(book);
-            const isCurrent = book.id === state.activeBookId;
-            return (
+        ) : filteredBooks.map(({ book, words }) => {
+          const isCurrent = book === activeBook;
+          const time = new Date(book.updatedAt);
+          return (
+            <View
+              key={book.id}
+              style={[styles.bookCard, {
+                backgroundColor: tokens.surfaceRaised,
+                borderColor: isCurrent ? tokens.accent : tokens.themeLine,
+              }]}
+            >
               <Pressable
-                key={book.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${isCurrent ? "继续写作" : "打开"}《${book.title}》`}
                 onPress={() => openBook(book.id)}
-                style={[
-                  styles.bookCard,
-                  {
-                    backgroundColor: tokens.surfaceRaised,
-                    borderColor: isCurrent
-                      ? tokens.accent
-                      : tokens.themeLineSoft,
-                  },
-                ]}
+                style={{ gap: 10 }}
               >
                 <View style={styles.bookHeaderRow}>
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <View style={styles.badgeRow}>
-                      <View
-                        style={[
-                          styles.badge,
-                          { backgroundColor: tokens.accentSoft },
-                        ]}
-                      >
-                        <Text
-                          style={{
-                            fontSize: Math.round(10.5 * s),
-                            fontWeight: "600",
-                            color: tokens.accent,
-                          }}
-                        >
-                          {spaceLabel(book.spaceType)}
-                        </Text>
+                  <View style={[styles.badgeRow, { flex: 1 }]}>
+                    {isCurrent && (
+                      <View style={[styles.badge, { backgroundColor: tokens.accentSoft }]}>
+                        <Text style={{ fontSize: 12 * s, color: tokens.accent, fontWeight: "600" }}>正在写</Text>
                       </View>
-                      <View
-                        style={[
-                          styles.badge,
-                          { backgroundColor: tokens.surfaceMuted },
-                        ]}
-                      >
-                        <Text
-                          style={{
-                            fontSize: Math.round(10.5 * s),
-                            color: tokens.textSecondary,
-                          }}
-                        >
-                          {book.genre}
-                        </Text>
-                      </View>
-                      {isCurrent && (
-                        <Text
-                          style={{
-                            fontSize: Math.round(10.5 * s),
-                            color: tokens.accent,
-                            fontWeight: "600",
-                          }}
-                        >
-                          ● 当前在写
-                        </Text>
-                      )}
-                    </View>
-                    <Text
-                      style={{
-                        fontSize: Math.round(16 * s),
-                        fontWeight: "600",
-                        color: tokens.textPrimary,
-                      }}
-                    >
-                      《{book.title}》
+                    )}
+                    <Text style={{ fontSize: 12 * s, color: tokens.textSecondary }}>
+                      {spaceLabel(book.spaceType)} · {book.genre}
                     </Text>
                   </View>
-                  <Text
-                    style={{
-                      fontSize: Math.round(13 * s),
-                      fontWeight: "600",
-                      color: tokens.textSecondary,
-                    }}
-                  >
-                    {wordCount.toLocaleString()} 字
+                  <Text style={{ fontSize: 13 * s, color: tokens.textSecondary }}>
+                    {words.toLocaleString()} 字
                   </Text>
                 </View>
-
+                <Text style={{ fontSize: (isCurrent ? 21 : 18) * s, fontWeight: "700", color: tokens.textPrimary }}>
+                  《{book.title}》
+                </Text>
                 {book.tropes.length > 0 && (
-                  <View style={[styles.badgeRow, { marginTop: 8 }]}>
-                    {book.tropes.map((tr) => (
-                      <Text
-                        key={tr}
-                        style={{
-                          fontSize: Math.round(11 * s),
-                          color: tokens.textTertiary,
-                        }}
-                      >
-                        #{tr}
+                  <Text numberOfLines={2} style={{ fontSize: 12 * s, color: tokens.textSecondary }}>
+                    {book.tropes.map((tag) => "#" + tag).join("   ")}
+                  </Text>
+                )}
+                {isCurrent && activeFileTitle && (
+                  <View style={[styles.resume, { backgroundColor: tokens.surfaceMuted }]}>
+                    <Text numberOfLines={2} style={{ fontSize: 14 * s, color: tokens.accent, fontWeight: "600" }}>
+                      {activeFileTitle}
+                    </Text>
+                    {excerpt.length > 0 && (
+                      <Text numberOfLines={2} style={{ fontSize: 14 * s, lineHeight: 23 * s, color: tokens.textPrimary, fontFamily: tokens.editorFontFamily }}>
+                        {excerpt}
                       </Text>
-                    ))}
+                    )}
+                    <Text style={{ fontSize: 14 * s, color: tokens.accent, fontWeight: "600" }}>
+                      继续写作 →
+                    </Text>
                   </View>
                 )}
-
-                <View
-                  style={[
-                    styles.cardFooter,
-                    { borderTopColor: tokens.themeLineSoft },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      fontSize: Math.round(11 * s),
-                      color: tokens.textTertiary,
-                    }}
-                  >
-                    更新于 {book.updatedAt.slice(0, 16).replace("T", " ")} · v
-                    {book.revision}
-                  </Text>
-                  <View style={{ flexDirection: "row", gap: 8 }}>
-                    {book.spaceType === "long" && (
-                      <Pressable
-                        onPress={() => openPositioningModal(book)}
-                        style={[
-                          styles.smallActionBtn,
-                          {
-                            backgroundColor: tokens.surfaceMuted,
-                            borderColor: tokens.themeLineSoft,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={{
-                            fontSize: Math.round(11 * s),
-                            color: tokens.textSecondary,
-                          }}
-                        >
-                          网文定位
-                        </Text>
-                      </Pressable>
-                    )}
-                    <Pressable
-                      onPress={() => setConfirmDeleteBook(book)}
-                      style={[
-                        styles.smallActionBtn,
-                        {
-                          backgroundColor: tokens.dangerSoft,
-                          borderColor: tokens.themeLineSoft,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          fontSize: Math.round(11 * s),
-                          color: tokens.dangerText,
-                        }}
-                      >
-                        移除
-                      </Text>
-                    </Pressable>
-                  </View>
-                </View>
               </Pressable>
-            );
-          })
-        )}
+
+              <View style={[styles.cardFooter, { borderTopColor: tokens.themeLineSoft }]}>
+                <Text style={{ fontSize: 12 * s, color: tokens.textSecondary }}>
+                  {time.toLocaleDateString()} 更新
+                </Text>
+                <View style={{ flexDirection: "row", gap: 12 }}>
+                  {book.spaceType === "long" && (
+                    <Pressable accessibilityRole="button" onPress={() => openPositioningModal(book)} style={styles.smallActionBtn}>
+                      <Text style={{ fontSize: 13 * s, color: tokens.textSecondary }}>网文定位</Text>
+                    </Pressable>
+                  )}
+                  <Pressable accessibilityRole="button" onPress={() => setConfirmDeleteBook(book)} style={styles.smallActionBtn}>
+                    <Text style={{ fontSize: 13 * s, color: tokens.dangerText }}>移除</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          );
+        })}
       </ScrollView>
 
       {/* Create Book Modal */}
@@ -808,35 +632,38 @@ const styles = StyleSheet.create({
   },
   newBookBtn: {
     paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingVertical: 11,
+    minHeight: 44,
+    justifyContent: "center",
     borderRadius: 8,
   },
   summaryStrip: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 15,
-    paddingVertical: 13,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  syncQuickBtn: {
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 7,
-    borderWidth: 1,
+    flexWrap: "wrap",
+    gap: 8,
+    minHeight: 28,
   },
   searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 44,
+    paddingHorizontal: 12,
     borderWidth: 1,
     borderRadius: 9,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
   },
   filterPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    minHeight: 36,
+    justifyContent: "center",
+  },
+  resume: {
+    padding: 14,
+    gap: 8,
+    borderRadius: 9,
   },
   emptyCard: {
     borderWidth: 1,
@@ -847,11 +674,12 @@ const styles = StyleSheet.create({
   bookCard: {
     borderWidth: 1,
     borderRadius: 12,
-    padding: 15,
+    padding: 16,
+    paddingBottom: 8,
   },
   bookHeaderRow: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
   },
@@ -868,17 +696,18 @@ const styles = StyleSheet.create({
   },
   cardFooter: {
     marginTop: 12,
-    paddingTop: 10,
+    paddingTop: 6,
+    flexWrap: "wrap",
+    gap: 6,
     borderTopWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
   smallActionBtn: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 6,
-    borderWidth: 1,
+    justifyContent: "center",
+    minHeight: 40,
+    paddingHorizontal: 6,
   },
   dialogOverlay: {
     flex: 1,

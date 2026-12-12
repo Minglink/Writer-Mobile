@@ -95,33 +95,33 @@ export const SyncScreen: React.FC = () => {
     notify("已复制同步连接码（不含密码，可在桌面端粘贴接入）", "success");
   };
 
-  const handleSave = async () => {
+  const handleSave = async (standalone = false) => {
     if (!endpoint.trim().startsWith("https://")) {
       notify("WebDAV 地址必须以 https:// 开头", "warning");
-      return;
+      return false;
     }
     if (!username.trim()) {
       notify("请输入 WebDAV 登录账号", "warning");
-      return;
+      return false;
     }
-    await saveSyncConfig(
-      {
-        provider,
-        endpoint,
-        username,
-        directory,
-        spaceId,
-        deviceName,
-      },
-      password || undefined
-    );
-    setPassword("");
+    try {
+      await saveSyncConfig(
+        { provider, endpoint, username, directory, spaceId, deviceName },
+        password || undefined
+      );
+      setPassword("");
+      if (standalone) notify("已更新同步配置", "success");
+      return true;
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "同步配置保存失败", "danger");
+      return false;
+    }
   };
 
   const handleTest = async () => {
     setBusy("test");
     try {
-      await handleSave();
+      if (!(await handleSave())) return;
       const found = await testWebDav();
       setSpaces(found);
       if (!spaceId && found[0]) {
@@ -137,6 +137,7 @@ export const SyncScreen: React.FC = () => {
   const handleCreateSpace = async () => {
     setBusy("create");
     try {
+      if (!(await handleSave())) return;
       const created = await createWebDavSpace(newSpaceName);
       setSpaces((prev) => [...prev, created]);
       setSpaceId(created.id);
@@ -150,18 +151,7 @@ export const SyncScreen: React.FC = () => {
   const handleSyncNow = async () => {
     setBusy("sync");
     try {
-      await saveSyncConfig(
-        {
-          provider,
-          endpoint,
-          username,
-          directory,
-          spaceId,
-          deviceName,
-        },
-        password || undefined
-      );
-      setPassword("");
+      if (!(await handleSave())) return;
       await syncNow();
     } catch (err) {
       notify(err instanceof Error ? err.message : "同步未完成", "danger");
@@ -524,7 +514,8 @@ export const SyncScreen: React.FC = () => {
 
           <View style={{ flexDirection: "row", gap: 8 }}>
             <Pressable
-              onPress={() => void handleSave()}
+              onPress={() => void handleSave(true)}
+              disabled={busy !== null}
               style={[
                 styles.secondaryBtn,
                 {

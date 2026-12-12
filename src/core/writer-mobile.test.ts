@@ -19,6 +19,7 @@ import {
   extractMaterialsFromSyncItem,
   extractSkillsFromSyncItem,
   hydrateBookFromSyncItem,
+  resolveEditorPosition,
   searchAcrossBook,
   updateBookFileAtomic,
 } from "./book-factory";
@@ -45,6 +46,7 @@ import type {
   WebDavSyncConfig,
 } from "./types";
 import {
+  bindSyncSpace,
   buildDesktopJoinCode,
   createRemoteSyncSpace,
   listRemoteSyncSpaces,
@@ -175,6 +177,32 @@ describe("theme presets & five-space deep structure factory", () => {
     expect(light.surfaceMain).toBe("#F6F1E4");
     expect(dark.surfaceMain).toBe("#1B1A18");
     expect(dark.textPrimary).toBe("#C8C2B6");
+    expect(dark.neutralSolidContrast).toBe("#17191C");
+  });
+
+  it("按书恢复章节和页签，目标被移除时回到正文，建树时无需逐章读正文", () => {
+    const book = createMobileBook({ spaceType: "long", title: "渡口", genre: "仙侠" });
+    const second = appendBookUnit(book, "潮声");
+    let reads = 0;
+    const nodes = buildBookTreeNodes({
+      ...second.nextBook,
+      files: new Proxy(second.nextBook.files, {
+        get(target, key: string) {
+          if (key.endsWith("/body.md")) reads++;
+          return target[key];
+        },
+      }),
+    });
+    const saved = { nodeId: second.createdNodeId, tabKey: "card" };
+    const restored = resolveEditorPosition(nodes, saved);
+    expect(restored.node?.title).toBe("潮声");
+    expect(restored.tab?.key).toBe("card");
+    expect(reads).toBe(0);
+    expect(restored.node?.subtitle).toBe("0 字");
+    expect(reads).toBe(1);
+    expect(resolveEditorPosition(nodes, { ...saved, tabKey: "gone" }).tab?.key).toBe("body");
+    expect(resolveEditorPosition(buildBookTreeNodes(book), saved).tab?.key).toBe("body");
+    expect(resolveEditorPosition([], saved).node).toBeNull();
   });
 
   it("creates all 5 creative spaces, mutates deep Long/Academic/Mystery structures, and runs full-book search", () => {
@@ -428,6 +456,39 @@ describe("Writers' Room 6-Role Sandbox, Guardrails & Studios", () => {
 });
 
 describe("WebDAV device-sync interoperability (Books + Libraries + Desktop Fixtures)", () => {
+  it.each(["head", "commit", "pack"] as const)("远端 %s 损坏时不会发布新版本", async (part) => {
+    const server = createInMemoryWebDavServer();
+    const config: WebDavSyncConfig = {
+      provider: "webdav",
+      endpoint: "https://dav.example.test/dav",
+      username: "test",
+      directory: "WriterSync",
+      spaceId: "space_test",
+      deviceName: "测试设备",
+    };
+    const params = {
+      client: new MobileWebDavClient(config, "placeholder_pw", server.fetcher),
+      books: [createMobileBook({ spaceType: "long", title: "测试", genre: "仙侠" })],
+      syncState: {
+        config, deviceId: "one", hasPassword: true, sequence: 0,
+        lastSyncedAt: null, baselines: {}, logs: [],
+      },
+      passwordAvailable: true,
+    };
+    await runBidirectionalWebDavSync(params);
+    for (const path of server.files.keys()) {
+      if (part === "pack" && path.includes("/devices/")) server.files.delete(path);
+      if (path.includes({ head: "/head.json", commit: "/commits/", pack: "/objects/" }[part])) {
+        server.files.set(path, "{");
+      }
+    }
+    const before = new Map(server.files);
+    await expect(runBidirectionalWebDavSync({
+      ...params, syncState: { ...params.syncState, deviceId: "two" },
+    })).rejects.toThrow(/校验|损坏/);
+    expect(server.files).toEqual(before);
+  });
+
   it("hydrates Desktop fixture `device-sync-mobile.json` cleanly and round-trips books + libraries", async () => {
     const desktopItems = desktopMobileFixtureJson as unknown as Array<{
       kind: "long-book" | "book";
@@ -537,6 +598,18 @@ describe("WebDAV device-sync interoperability (Books + Libraries + Desktop Fixtu
       passwordAvailable: true,
     });
     expect(pushRes.logEntry.pushedCount).toBe(4); // 2 books + 1 material-library + 1 skill-library
+    const renamedDevice = bindSyncSpace(pushRes.nextSyncState, {
+      ...cfgWithSpace,
+      deviceName: "重命名设备",
+    });
+    expect(renamedDevice.baselines).toBe(pushRes.nextSyncState.baselines);
+    const otherSpace = bindSyncSpace(renamedDevice, {
+      ...cfgWithSpace,
+      spaceId: "another_space",
+    });
+    expect(otherSpace.baselines).toEqual({});
+    expect(otherSpace.lastSyncedAt).toBeNull();
+    expect(otherSpace.sequence).toBe(0);
 
     // Device B pulls all 4 items cleanly!
     const syncStateB: SyncStateSnapshot = {

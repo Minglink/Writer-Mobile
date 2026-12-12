@@ -100,7 +100,13 @@ export type ModelApiKind =
   | "anthropic-messages"
   | "google-generative-ai";
 
+export type AccountStatus = "active" | "disabled" | "trashed";
+
 export interface CustomModelConfig {
+  group?: string;
+  note?: string;
+  status?: AccountStatus;
+  lastUsedAt?: string;
   id: string;
   label: string;
   provider: string;
@@ -248,6 +254,7 @@ export interface PersistedAppState {
   appearance: AppearanceSettings;
   books: MobileBookProject[];
   activeBookId: string | null;
+  editorByBookId?: Record<string, { nodeId: string; tabKey: string }>;
   materials: MaterialItem[];
   skills: SkillItem[];
   models: CustomModelConfig[];
