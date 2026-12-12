@@ -9,7 +9,10 @@ import {
 import { ModelAccounts } from "./ModelAccounts";
 import { useWriterMobile } from "../state/WriterMobileContext";
 
-export const SettingsScreen: React.FC = () => {
+export const SettingsScreen: React.FC<{
+  onCheckUpdate: () => void;
+  updateAvailable: boolean;
+}> = ({ onCheckUpdate, updateAvailable }) => {
   const { state, tokens, updateAppearance } = useWriterMobile();
   const s = tokens.uiScale;
   const app = state.appearance;
@@ -411,6 +414,14 @@ export const SettingsScreen: React.FC = () => {
             写作工作台。所有作品均按开放的 writer.json + UTF-8 Markdown
             格式保存，支持与桌面端通过 WebDAV 无缝双向同步。
           </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onCheckUpdate}
+            style={[styles.rowBetween, {minHeight:46, paddingHorizontal:12, borderRadius:8,backgroundColor:tokens.surfaceMuted}]}
+          >
+            <Text style={{color:tokens.accent,fontSize:14*s,fontWeight:"600"}}>检查更新</Text>
+            <Text style={{color:tokens.textSecondary,fontSize:12*s}}>{updateAvailable ? "有新版本  ›" : "启动时自动检查  ›"}</Text>
+          </Pressable>
         </View>
       </ScrollView>
     </View>

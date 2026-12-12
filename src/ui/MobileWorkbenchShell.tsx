@@ -13,6 +13,7 @@ import {
   type ActiveTabId,
   useWriterMobile,
 } from "../state/WriterMobileContext";
+import { useAppUpdate } from "./AppUpdateDialog";
 import { BookshelfScreen } from "./BookshelfScreen";
 import { EditorScreen } from "./EditorScreen";
 import { LibraryScreen } from "./LibraryScreen";
@@ -39,6 +40,7 @@ export const MobileWorkbenchShell: React.FC = () => {
     tokens, activeTab, setActiveTab, toast,
   } = useWriterMobile();
   const s = tokens.uiScale;
+  const updates = useAppUpdate(ready && !loadFailed, (activeTab === "bookshelf" || activeTab === "settings") && saveStatus !== "failed");
 
   if (loadFailed) {
     return (
@@ -95,6 +97,8 @@ export const MobileWorkbenchShell: React.FC = () => {
     >
       <StatusBar style={tokens.scheme === "dark" ? "light" : "dark"} />
 
+      {updates.dialog}
+
       {/* Main Content Screen */}
       <View style={styles.screenWrap}>
         {activeTab === "bookshelf" && <BookshelfScreen />}
@@ -102,7 +106,7 @@ export const MobileWorkbenchShell: React.FC = () => {
         {activeTab === "studios" && <StudiosScreen />}
         {activeTab === "library" && <LibraryScreen />}
         {activeTab === "sync" && <SyncScreen />}
-        {activeTab === "settings" && <SettingsScreen />}
+        {activeTab === "settings" && <SettingsScreen onCheckUpdate={updates.check} updateAvailable={updates.notice} />}
       </View>
 
       {/* Non-layout-pushing Floating Toast (per DESIGN.md) */}
@@ -175,6 +179,9 @@ export const MobileWorkbenchShell: React.FC = () => {
               onPress={() => setActiveTab(tab.id)}
               style={styles.navItem}
             >
+              {tab.id === "settings" && updates.notice && (
+                <View accessibilityLabel="有新版本" style={{position:"absolute",top:6,right:"26%",backgroundColor:tokens.danger,width:7,height:7,borderRadius:4}} />
+              )}
               <Text
                 style={{
                   fontSize: Math.round(14.5 * s),

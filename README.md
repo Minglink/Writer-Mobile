@@ -1,22 +1,28 @@
 <div align="center">
 
-# Writer Mobile（源码 `v0.2.4`）
+# Writer Mobile（源码 `v0.2.5`）
 
 **《作家 · Writer》Android 手机端 —— 与桌面端 100% 契约互通的本地优先 AI 网文与长篇写作工作台**
 
 *在电脑写完一段，拿起手机无缝接力：五阶段长篇防吃书、七席位编剧室盲演沙盒、五大创作工坊与红绿 Diff 审阅门。*
 
-[![Release](https://img.shields.io/badge/Release-v0.2.4-8B5E34?style=flat-square)](https://github.com/Minglink/Writer/releases/tag/v0.2.4)
-[![Download APK](https://img.shields.io/badge/Android_7.0%2B-下载_Writer--0.2.4--android.apk-3D6F56?style=flat-square&logo=android)](https://github.com/Minglink/Writer/releases/download/v0.2.4/Writer-0.2.4-android.apk)
+[![Release](https://img.shields.io/badge/Release-v0.2.5-8B5E34?style=flat-square)](https://github.com/Minglink/Writer/releases/tag/v0.2.5)
+[![Download APK](https://img.shields.io/badge/Android_7.0%2B-下载_Writer--0.2.5--android.apk-3D6F56?style=flat-square&logo=android)](https://github.com/Minglink/Writer/releases/download/v0.2.5/Writer-0.2.5-android.apk)
 [![Desktop Repo](https://img.shields.io/badge/Desktop_Workbench-Minglink%2FWriter-2C2824?style=flat-square&logo=windows)](https://github.com/Minglink/Writer)
 [![Tech Stack](https://img.shields.io/badge/Expo_58-React_Native_0.88_%2B_TypeScript-2F6668?style=flat-square&logo=react)](./package.json)
 [![QQ 交流群](https://img.shields.io/badge/QQ_交流群-1138597895-2F6668?style=flat-square)](https://github.com/Minglink/Writer#交流与反馈)
 
-[下载 Android APK (`v0.2.4`)](https://github.com/Minglink/Writer/releases/download/v0.2.4/Writer-0.2.4-android.apk) · [Windows 桌面端主仓库 (`Minglink/Writer`)](https://github.com/Minglink/Writer) · [AI 技术交流论坛](https://openorigin.link/) · QQ 交流群：`1138597895`
+[下载 Android APK (`v0.2.5`)](https://github.com/Minglink/Writer/releases/download/v0.2.5/Writer-0.2.5-android.apk) · [Windows 桌面端主仓库 (`Minglink/Writer`)](https://github.com/Minglink/Writer) · [AI 技术交流论坛](https://openorigin.link/) · QQ 交流群：`1138597895`
 
 </div>
 
 ---
+
+## v0.2.5 更新提醒
+
+启动时自动检查 GitHub 稳定版，前台每 6 小时复查。可查看版本说明，选择立即更新、24 小时后提醒或跳过本次可选更新。设置页底部的“检查更新”随时可用。
+
+下载后先核对 APK 大小和 SHA-256，再打开系统安装器。首次安装可能需要在系统设置里允许 Writer 安装应用。v0.2.4 及更早版本请先手动覆盖安装一次，保留原有书稿。
 
 ## v0.2.4 模型账号
 
@@ -64,7 +70,7 @@
 
 ## 快速开始与构建
 
-直接下载已签名安装包：[Writer-0.2.4-android.apk](https://github.com/Minglink/Writer/releases/download/v0.2.4/Writer-0.2.4-android.apk)（支持 Android 7.0+，`arm64-v8a` / `x86_64`）。
+直接下载已签名安装包：[Writer-0.2.5-android.apk](https://github.com/Minglink/Writer/releases/download/v0.2.5/Writer-0.2.5-android.apk)（支持 Android 7.0+，`arm64-v8a` / `x86_64`）。
 
 从源码本地开发与打包（需 `Node.js >= 24`、JDK 21、Android SDK）：
 
@@ -76,7 +82,7 @@ npm install          # 安装依赖
 npm run typecheck    # 严格 TypeScript 类型检查
 npm test             # 运行 Vitest 全功能、护栏与桌面端同步夹具测试
 npm start            # 启动 Expo 开发服务器
-npm run build:apk    # 自动执行 prebuild 与 Gradle 编译生成 release/Writer-0.2.4-android.apk
+npm run build:apk    # 自动执行 prebuild 与 Gradle 编译生成 release/Writer-0.2.5-android.apk
 ```
 
 ---

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Writer",
     "slug": "writer-mobile",
-    "version": "0.2.4",
+    "version": "0.2.5",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -13,12 +13,15 @@
     },
     "android": {
       "package": "com.minglink.writer",
-      "versionCode": 204,
+      "versionCode": 205,
       "adaptiveIcon": {
         "backgroundColor": "#F6F1E4",
         "foregroundImage": "./assets/android-icon-foreground.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.REQUEST_INSTALL_PACKAGES"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png",
