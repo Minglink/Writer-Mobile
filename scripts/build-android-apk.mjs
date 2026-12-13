@@ -117,6 +117,7 @@ try {
   const build = spawnSync(gradlew, [
     "assembleRelease",
     "-PreactNativeArchitectures=arm64-v8a,x86_64",
+    ...(process.platform === "win32" ? ["--init-script", "../scripts/windows-cmake.gradle"] : []),
     "--no-daemon",
   ], {
     cwd: androidDir,
@@ -161,6 +162,6 @@ try {
   console.log(`SHA-256  : ${sha256}`);
 } finally {
   if (stageDir !== rootDir && existsSync(stageDir)) {
-    rmSync(stageDir, { recursive: true, force: true });
+    rmSync(stageDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 400 });
   }
 }

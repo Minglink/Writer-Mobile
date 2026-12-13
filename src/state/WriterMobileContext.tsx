@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import { AppState, Platform, useColorScheme } from "react-native";
 import { createAutosave, type SaveStatus } from "./autosave";
+import { historyAfterSync, restoreDocumentSnapshot } from "./document-history";
 import {
   callCustomModelText,
   executeCoWriteTurn,
@@ -505,15 +506,37 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const restoreVersionSnapshot = useCallback(
     (snapshotId: string) => {
-      if (!activeBook) return;
-      const snap = (state.versionsByBookId[activeBook.id] ?? []).find(
-        (v) => v.id === snapshotId
-      );
-      if (!snap) return;
-      editBookFileByPath(snap.path, snap.content);
-      notify(`已无损恢复至历史快照「${snap.label}」`, "success");
+      if (!activeBookId || !activeFilePath) return;
+      const result = restoreDocumentSnapshot(latest.current, {
+        bookId: activeBookId,
+        path: activeFilePath,
+        content: activeFileContent,
+        snapshotId,
+      });
+      if (result.status === "conflict") {
+        notify("文稿或快照已变动，请重新打开历史版本。", "warning");
+        return;
+      }
+      if (result.status === "unchanged") {
+        notify("当前文稿与所选快照相同。", "info");
+        return;
+      }
+      const past = historyRef.current.get(historyKey)?.past ?? [];
+      historyRef.current.set(historyKey, {
+        past: [...past.slice(-39), activeFileContent],
+        future: [],
+      });
+      mutateState((prev) => ({
+        ...prev,
+        books: prev.books.map((book) => book.id === activeBookId ? result.book : book),
+        versionsByBookId: {
+          ...prev.versionsByBookId,
+          [activeBookId]: result.versions,
+        },
+      }));
+      notify("已恢复历史版本，原稿已自动备份", "success");
     },
-    [activeBook, state.versionsByBookId, editBookFileByPath, notify]
+    [activeBookId, activeFilePath, activeFileContent, historyKey, mutateState, notify]
   );
 
   const createBook = useCallback(
@@ -1475,6 +1498,11 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
     ) {
       throw new Error("同步期间本地内容有变动，已保留本机修改，请重新同步。");
     }
+    historyRef.current = historyAfterSync(
+      historyRef.current,
+      current.books,
+      result.nextBooks
+    );
     mutateState((prev) => ({
       ...prev,
       books: result.nextBooks,

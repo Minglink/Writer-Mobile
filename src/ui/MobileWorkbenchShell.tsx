@@ -2,13 +2,12 @@ import { StatusBar } from "expo-status-bar";
 import React from "react";
 import {
   ActivityIndicator,
-  Platform,
   Pressable,
-  StatusBar as RNStatusBar,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   type ActiveTabId,
   useWriterMobile,
@@ -39,6 +38,7 @@ export const MobileWorkbenchShell: React.FC = () => {
     ready, loadFailed, retryLoad, saveStatus, retrySave,
     tokens, activeTab, setActiveTab, toast,
   } = useWriterMobile();
+  const insets = useSafeAreaInsets();
   const s = tokens.uiScale;
   const updates = useAppUpdate(ready && !loadFailed, (activeTab === "bookshelf" || activeTab === "settings") && saveStatus !== "failed");
 
@@ -90,8 +90,9 @@ export const MobileWorkbenchShell: React.FC = () => {
         styles.safeRoot,
         {
           backgroundColor: tokens.surfaceMain,
-          paddingTop:
-            Platform.OS === "android" ? (RNStatusBar.currentHeight ?? 24) : 0,
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
         },
       ]}
     >
@@ -118,7 +119,7 @@ export const MobileWorkbenchShell: React.FC = () => {
           style={[styles.toastWrap, {
             backgroundColor: tokens.surfaceRaised,
             borderColor: tokens.danger,
-            bottom: Platform.OS === "android" ? 118 : 100,
+            bottom: 100 + insets.bottom,
             flexDirection: "row",
             gap: 12,
             minHeight: 48,
@@ -137,6 +138,7 @@ export const MobileWorkbenchShell: React.FC = () => {
           style={[
             styles.toastWrap,
             {
+              bottom: 68 + insets.bottom,
               backgroundColor: tokens.surfaceRaised,
               borderColor:
                 toast.tone === "danger"
@@ -166,6 +168,8 @@ export const MobileWorkbenchShell: React.FC = () => {
         style={[
           styles.bottomBar,
           {
+            height: 56 + insets.bottom,
+            paddingBottom: insets.bottom,
             backgroundColor: tokens.sidebarSurface,
             borderTopColor: tokens.themeLineSoft,
           },
@@ -223,7 +227,6 @@ const styles = StyleSheet.create({
   },
   toastWrap: {
     position: "absolute",
-    bottom: Platform.OS === "android" ? 86 : 68,
     left: 20,
     right: 20,
     borderRadius: 10,
@@ -235,8 +238,6 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   bottomBar: {
-    height: Platform.OS === "android" ? 74 : 56,
-    paddingBottom: Platform.OS === "android" ? 18 : 0,
     flexDirection: "row",
     alignItems: "center",
     borderTopWidth: 1,

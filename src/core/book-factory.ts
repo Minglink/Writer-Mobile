@@ -1,4 +1,5 @@
 import { createStableId, sha256Hex, storageKey } from "./crypto";
+import { literalMatcher, manuscriptExcerpt } from "./manuscript-search";
 import {
   buildBookAgentsMarkdown,
   mapAcademicGenreToSubtype,
@@ -1726,7 +1727,7 @@ export function searchAcrossBook(
 ): BookSearchHit[] {
   const q = rawQuery.trim();
   if (!q) return [];
-  const lowerQ = q.toLowerCase();
+  const matcher = literalMatcher(q, false);
   const nodes = buildBookTreeNodes(book);
   const hits: BookSearchHit[] = [];
   const visitedPaths = new Set<string>();
@@ -1737,22 +1738,19 @@ export function searchAcrossBook(
       visitedPaths.add(tab.path);
       const content = book.files[tab.path] ?? "";
       if (!content) continue;
-      const lowerContent = content.toLowerCase();
-      let idx = lowerContent.indexOf(lowerQ);
-      if (idx === -1) continue;
+      const matches = content.matchAll(matcher);
+      const first = matches.next().value;
+      if (!first) continue;
 
-      let matchCount = 0;
-      let cursor = idx;
-      while (cursor !== -1) {
-        matchCount++;
-        cursor = lowerContent.indexOf(lowerQ, cursor + lowerQ.length);
-      }
+      let matchCount = 1;
+      while (!matches.next().done) matchCount++;
 
-      const start = Math.max(0, idx - 28);
-      const end = Math.min(content.length, idx + q.length + 46);
-      const snippet = `${start > 0 ? "…" : ""}${content
-        .slice(start, end)
-        .replace(/\s+/g, " ")}${end < content.length ? "…" : ""}`;
+      const start = first.index - 28;
+      const end = first.index + first[0].length + 46;
+      const snippet =
+        (start > 0 ? "…" : "") +
+        manuscriptExcerpt(content, start, end) +
+        (end < content.length ? "…" : "");
 
       hits.push({
         nodeId: node.id,

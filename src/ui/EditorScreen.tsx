@@ -1,7 +1,8 @@
 import * as Clipboard from "expo-clipboard";
-import React, { useDeferredValue, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,9 +17,52 @@ import {
 } from "../core/book-factory";
 import { LONG_STAGE_META } from "../core/genres";
 import { runManuscriptAudit } from "../core/studios-and-audit";
+import type { ManuscriptMatch } from "../core/manuscript-search";
 import type { LongStageId } from "../core/types";
 import { useWriterMobile } from "../state/WriterMobileContext";
 import { AiCoWriteSheet } from "./AiCoWriteSheet";
+import { ManuscriptFindBar } from "./ManuscriptFindBar";
+
+function revealWebMatch(
+  area: HTMLTextAreaElement,
+  source: string,
+  { start, end }: ManuscriptMatch
+) {
+  // textarea 将 CRLF 折为 LF，替换仍使用原稿的下标。
+  if (source.length !== area.value.length) {
+    start = source.slice(0, start).replace(/\r\n/g, "\n").length;
+    end = source.slice(0, end).replace(/\r\n/g, "\n").length;
+  }
+  area.focus();
+  area.setSelectionRange(start, end);
+  if (area.scrollHeight <= area.clientHeight) return;
+  const style = getComputedStyle(area);
+  const mirror = document.createElement("div");
+  Object.assign(mirror.style, {
+    position: "fixed",
+    visibility: "hidden",
+    width: area.clientWidth + "px",
+    font: style.font,
+    lineHeight: style.lineHeight,
+    letterSpacing: style.letterSpacing,
+    whiteSpace: style.whiteSpace,
+    overflowWrap: style.overflowWrap,
+    wordBreak: style.wordBreak,
+  });
+  mirror.textContent = area.value.slice(0, start);
+  const marker = document.createElement("span");
+  marker.textContent = area.value.slice(start, end);
+  mirror.append(marker, area.value.slice(end));
+  document.body.append(mirror);
+  const top = marker.offsetTop;
+  mirror.remove();
+  if (
+    top < area.scrollTop ||
+    top + parseFloat(style.lineHeight) > area.scrollTop + area.clientHeight
+  ) {
+    area.scrollTop = Math.max(0, top - area.clientHeight / 3);
+  }
+}
 
 export const EditorScreen: React.FC = () => {
   const {
@@ -60,15 +104,37 @@ export const EditorScreen: React.FC = () => {
   const [drawerStage, setDrawerStage] = useState<LongStageId>(selectedStage);
   const [treeVisible, setTreeVisible] = useState(false);
   const [aiVisible, setAiVisible] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
+  const editor = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const documentKey = activeBook?.id + ":" + activeFilePath;
+  const [find, setFind] = useState<{ key: string; query: string } | null>(null);
+  const pendingWebJump = useRef<typeof find>(null);
+  const searchOpen = find?.key === documentKey;
+  useEffect(() => {
+    setFind((current) => (current?.key === documentKey ? current : null));
+  }, [documentKey]);
+
+  const locateMatch = useCallback(({ start, end }: ManuscriptMatch) => {
+    const input = editor.current;
+    if (!input) return;
+    if (Platform.OS === "web") {
+      revealWebMatch(input as unknown as HTMLTextAreaElement, activeFileContent, {
+        start,
+        end,
+      });
+      return;
+    }
+    requestAnimationFrame(() => {
+      if (editor.current !== input) return;
+      input.focus();
+      input.setSelection(start, end);
+    });
+  }, [activeFileContent]);
   const [bookSearchModalOpen, setBookSearchModalOpen] = useState(false);
   const [bookSearchQuery, setBookSearchQuery] = useState("");
   const [auditModalOpen, setAuditModalOpen] = useState(false);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
   const [snapshotLabelInput, setSnapshotLabelInput] = useState("");
 
-  const [findQuery, setFindQuery] = useState("");
-  const [replaceQuery, setReplaceQuery] = useState("");
   const [newTitleInput, setNewTitleInput] = useState("");
   const [newCharName, setNewCharName] = useState("");
   const [charGroup, setCharGroup] =
@@ -96,15 +162,12 @@ export const EditorScreen: React.FC = () => {
     return treeNodes.filter((n) => n.stage === drawerStage);
   }, [activeBook, treeNodes, drawerStage, treeVisible]);
 
-  const matchCount = useMemo(() => {
-    if (!findQuery.trim() || !activeFileContent) return 0;
-    return activeFileContent.split(findQuery).length - 1;
-  }, [findQuery, activeFileContent]);
-
   const bookSearchHits = useMemo(
     () =>
-      bookSearchQuery.trim() ? searchCurrentBook(bookSearchQuery.trim()) : [],
-    [bookSearchQuery, searchCurrentBook]
+      bookSearchModalOpen && bookSearchQuery.trim()
+        ? searchCurrentBook(bookSearchQuery.trim())
+        : [],
+    [bookSearchModalOpen, bookSearchQuery, searchCurrentBook]
   );
 
   const deferredContent = useDeferredValue(activeFileContent);
@@ -121,17 +184,6 @@ export const EditorScreen: React.FC = () => {
     const firstWb = treeNodes.find((n) => n.id.startsWith("wb:"));
     return firstWb ? firstWb.id.slice(3) : "world_power";
   }, [selectedNode, treeNodes]);
-
-  const handleReplaceAll = () => {
-    if (!findQuery) return;
-    if (matchCount === 0) {
-      notify("当前文稿未找到匹配内容", "info");
-      return;
-    }
-    const next = activeFileContent.split(findQuery).join(replaceQuery);
-    editActiveFile(next);
-    notify(`已替换 ${matchCount} 处内容`, "success");
-  };
 
   const handleCopyContent = async () => {
     await Clipboard.setStringAsync(activeFileContent);
@@ -288,6 +340,7 @@ export const EditorScreen: React.FC = () => {
         >
           <ScrollView
             horizontal
+            keyboardShouldPersistTaps="handled"
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ gap: 6, paddingHorizontal: 12 }}
           >
@@ -336,6 +389,7 @@ export const EditorScreen: React.FC = () => {
         >
           <ScrollView
             horizontal
+            keyboardShouldPersistTaps="handled"
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ paddingHorizontal: 12 }}
           >
@@ -387,6 +441,7 @@ export const EditorScreen: React.FC = () => {
       >
         <ScrollView
           horizontal
+          keyboardShouldPersistTaps="handled"
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.toolbarScrollContent}
         >
@@ -406,7 +461,10 @@ export const EditorScreen: React.FC = () => {
               return (
                 <Pressable
                   key={mId}
-                  onPress={() => setViewMode(mId)}
+                  onPress={() => {
+                    if (mId === "preview") setFind(null);
+                    setViewMode(mId);
+                  }}
                   style={[
                     styles.segItem,
                     active && { backgroundColor: tokens.surfaceMain },
@@ -480,7 +538,10 @@ export const EditorScreen: React.FC = () => {
           </Pressable>
 
           <Pressable
-            onPress={() => setBookSearchModalOpen(true)}
+            onPress={() => {
+              setFind(null);
+              setBookSearchModalOpen(true);
+            }}
             style={[
               styles.toolIconBtn,
               {
@@ -546,7 +607,10 @@ export const EditorScreen: React.FC = () => {
           </Pressable>
 
           <Pressable
-            onPress={() => setSearchOpen((v) => !v)}
+            onPress={() => {
+              setViewMode("edit");
+              setFind(searchOpen ? null : { key: documentKey, query: "" });
+            }}
             style={[
               styles.toolIconBtn,
               {
@@ -611,80 +675,18 @@ export const EditorScreen: React.FC = () => {
         </ScrollView>
       </View>
 
-      {/* Optional Find & Replace Bar */}
       {searchOpen && (
-        <View
-          style={[
-            styles.findBar,
-            {
-              backgroundColor: tokens.surfaceRaised,
-              borderBottomColor: tokens.themeLineSoft,
-            },
-          ]}
-        >
-          <View style={{ flexDirection: "row", gap: 6 }}>
-            <TextInput
-              value={findQuery}
-              onChangeText={setFindQuery}
-              placeholder={`查找词${findQuery ? ` (${matchCount})` : ""}`}
-              placeholderTextColor={tokens.textTertiary}
-              style={[
-                styles.findInput,
-                {
-                  backgroundColor: tokens.surfaceMuted,
-                  borderColor: tokens.themeLine,
-                  color: tokens.textPrimary,
-                  fontSize: Math.round(12 * s),
-                },
-              ]}
-            />
-            <TextInput
-              value={replaceQuery}
-              onChangeText={setReplaceQuery}
-              placeholder="替换为"
-              placeholderTextColor={tokens.textTertiary}
-              style={[
-                styles.findInput,
-                {
-                  backgroundColor: tokens.surfaceMuted,
-                  borderColor: tokens.themeLine,
-                  color: tokens.textPrimary,
-                  fontSize: Math.round(12 * s),
-                },
-              ]}
-            />
-            <Pressable
-              onPress={handleReplaceAll}
-              style={[
-                styles.replaceBtn,
-                { backgroundColor: tokens.neutralSolid },
-              ]}
-            >
-              <Text
-                style={{
-                  fontSize: Math.round(11.5 * s),
-                  fontWeight: "600",
-                  color: tokens.neutralSolidContrast,
-                }}
-              >
-                全替
-              </Text>
-            </Pressable>
-          </View>
-        </View>
+        <ManuscriptFindBar
+          key={documentKey}
+          initialQuery={find.query}
+          onLocate={locateMatch}
+          onClose={() => setFind(null)}
+        />
       )}
 
       {/* 5. Main Book-Page Writing & Reading Surface */}
       {viewMode === "edit" ? (
-        <ScrollView
-          style={styles.editorScroll}
-          contentContainerStyle={{
-            paddingHorizontal: 18,
-            paddingTop: 18,
-            paddingBottom: 42,
-          }}
-          keyboardShouldPersistTaps="handled"
-        >
+        <View style={[styles.editorScroll, { paddingHorizontal: 18, paddingTop: 18 }]}>
           <Text
             style={{
               fontSize: Math.round(19 * s),
@@ -697,11 +699,11 @@ export const EditorScreen: React.FC = () => {
             {activeFileTitle}
           </Text>
           <TextInput
-            key={activeFilePath}
+            key={documentKey}
+            ref={editor}
             value={activeFileContent}
             onChangeText={editActiveFile}
             multiline
-            scrollEnabled={false}
             placeholder="在书页上落笔第一行正文，或点击右上角「✦ 编剧室」呼出六角色协同脑暴/续写……"
             placeholderTextColor={tokens.textTertiary}
             style={[
@@ -714,7 +716,7 @@ export const EditorScreen: React.FC = () => {
               },
             ]}
           />
-        </ScrollView>
+        </View>
       ) : (
         <ScrollView
           style={styles.editorScroll}
@@ -988,6 +990,7 @@ export const EditorScreen: React.FC = () => {
                 <View style={{ gap: 6 }}>
                   <ScrollView
                     horizontal
+                    keyboardShouldPersistTaps="handled"
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={{ gap: 5 }}
                   >
@@ -1340,6 +1343,11 @@ export const EditorScreen: React.FC = () => {
       <Modal
         visible={bookSearchModalOpen}
         animationType="slide"
+        onDismiss={() => {
+          const jump = pendingWebJump.current;
+          pendingWebJump.current = null;
+          if (jump?.key === documentKey) setFind(jump);
+        }}
         transparent
         onRequestClose={() => setBookSearchModalOpen(false)}
       >
@@ -1360,13 +1368,15 @@ export const EditorScreen: React.FC = () => {
               ]}
             >
               <Text
+                numberOfLines={2}
                 style={{
+                  flex: 1,
                   fontSize: Math.round(15.5 * s),
                   fontWeight: "600",
                   color: tokens.textPrimary,
                 }}
               >
-                全书跨阶段检索 · 《{activeBook.title}》
+                全书检索 · 《{activeBook.title}》
               </Text>
               <Pressable
                 onPress={() => setBookSearchModalOpen(false)}
@@ -1406,7 +1416,10 @@ export const EditorScreen: React.FC = () => {
                 ]}
               />
 
-              <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 20 }}>
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{ gap: 8, paddingBottom: 20 }}
+              >
                 {bookSearchQuery.trim() && bookSearchHits.length === 0 && (
                   <Text
                     style={{
@@ -1423,6 +1436,14 @@ export const EditorScreen: React.FC = () => {
                   <Pressable
                     key={`${hit.nodeId}:${hit.path}`}
                     onPress={() => {
+                      setViewMode("edit");
+                      const jump = {
+                        key: activeBook.id + ":" + hit.path,
+                        query: bookSearchQuery.trim(),
+                      };
+                      // Web 弹窗退出时会把焦点交还原按钮，等它关闭再选中正文。
+                      if (Platform.OS === "web") pendingWebJump.current = jump;
+                      else setFind(jump);
                       jumpToFile(hit.nodeId, hit.tabKey);
                       setBookSearchModalOpen(false);
                     }}
@@ -1443,6 +1464,7 @@ export const EditorScreen: React.FC = () => {
                     >
                       <Text
                         style={{
+                          flex: 1,
                           fontSize: Math.round(13 * s),
                           fontWeight: "600",
                           color: tokens.textPrimary,
@@ -1672,7 +1694,9 @@ export const EditorScreen: React.FC = () => {
               ]}
             >
               <Text
+                numberOfLines={2}
                 style={{
+                  flex: 1,
                   fontSize: Math.round(15.5 * s),
                   fontWeight: "600",
                   color: tokens.textPrimary,
@@ -1740,7 +1764,10 @@ export const EditorScreen: React.FC = () => {
                 </Pressable>
               </View>
 
-              <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 20 }}>
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{ gap: 8, paddingBottom: 20 }}
+              >
                 {activeFileVersions.length === 0 ? (
                   <Text
                     style={{
@@ -1789,7 +1816,7 @@ export const EditorScreen: React.FC = () => {
                             }}
                           >
                             {ver.wordCount} 字 ·{" "}
-                            {ver.createdAt.replace("T", " ").slice(0, 19)}
+                            {new Date(ver.createdAt).toLocaleString()}
                           </Text>
                         </View>
                         <Pressable
@@ -1915,11 +1942,6 @@ const styles = StyleSheet.create({
     borderRadius: 7,
     borderWidth: 1,
   },
-  findBar: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-  },
   findInput: {
     flex: 1,
     minWidth: 0,
@@ -1938,7 +1960,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   proseInput: {
-    minHeight: 380,
+    flex: 1,
+    minHeight: 0,
     textAlignVertical: "top",
     padding: 0,
   },

@@ -1,0 +1,8 @@
+// Shorten generated object paths for the Ninja version bundled with Android CMake.
+beforeProject { project ->
+    project.pluginManager.withPlugin("com.android.application") {
+        project.androidComponents.finalizeDsl { android ->
+            android.defaultConfig.externalNativeBuild.cmake.arguments.add("-DCMAKE_OBJECT_PATH_MAX=240")
+        }
+    }
+}
