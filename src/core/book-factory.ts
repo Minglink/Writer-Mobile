@@ -98,7 +98,14 @@ export function countManuscriptWords(text: string): number {
   return (cjk?.length ?? 0) + (words?.length ?? 0);
 }
 
+const totalWordsByFilesCache = new WeakMap<
+  MobileBookProject["files"],
+  number
+>();
+
 export function countBookTotalWords(book: MobileBookProject): number {
+  const cached = totalWordsByFilesCache.get(book.files);
+  if (cached !== undefined) return cached;
   let total = 0;
   for (const [path, content] of Object.entries(book.files)) {
     if (
@@ -108,6 +115,7 @@ export function countBookTotalWords(book: MobileBookProject): number {
       total += countManuscriptWords(content);
     }
   }
+  totalWordsByFilesCache.set(book.files, total);
   return total;
 }
 
@@ -711,6 +719,24 @@ export function resolveEditorPosition(
   const tab = (saved && saved.tabs.find((t) => t.key === position?.tabKey)) ??
     node?.tabs[0] ?? null;
   return { node, tab };
+}
+
+export function resolveAdjacentTreeNode(
+  nodes: BookTreeNode[],
+  currentNodeId: string | undefined,
+  spaceType: BookSpaceType,
+  direction: -1 | 1
+): BookTreeNode | null {
+  if (!currentNodeId || nodes.length <= 1) return null;
+  const current = nodes.find((node) => node.id === currentNodeId);
+  if (!current) return null;
+  const scoped =
+    spaceType === "long"
+      ? nodes.filter((node) => node.stage === current.stage)
+      : nodes;
+  const idx = scoped.findIndex((node) => node.id === currentNodeId);
+  if (idx < 0) return null;
+  return scoped[idx + direction] ?? null;
 }
 
 export function buildBookTreeNodes(book: MobileBookProject): BookTreeNode[] {

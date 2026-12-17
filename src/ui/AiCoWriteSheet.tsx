@@ -1,8 +1,10 @@
 import { isActiveAccount, resolveAccount } from "../core/model-accounts";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -53,6 +55,14 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
     undefined
   );
   const [sending, setSending] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
 
   const currentModeMeta = useMemo(
     () => CO_WRITE_MODES.find((m) => m.id === mode) ?? CO_WRITE_MODES[0],
@@ -88,6 +98,8 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
 
   const handleSend = async () => {
     if (!instruction.trim() || sending || !activeModel) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
     setSending(true);
     const text = instruction;
     setInstruction("");
@@ -99,10 +111,18 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
         mountedSkillIds,
         mountedMaterialIds,
         modelId: activeModel?.id,
+        signal: controller.signal,
       });
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setSending(false);
     }
+  };
+
+  const handleStop = () => {
+    abortRef.current?.abort();
   };
 
   const toggleSkill = (id: string) => {
@@ -318,7 +338,10 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
       transparent
       onRequestClose={onClose}
     >
-      <View style={[styles.backdrop, { backgroundColor: tokens.backdrop }]}>
+      <KeyboardAvoidingView
+        style={[styles.backdrop, { backgroundColor: tokens.backdrop }]}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
         <View
           style={[
             styles.sheet,
@@ -978,23 +1001,45 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
                   },
                 ]}
               />
-              <Pressable
-                onPress={() => void handleSend()}
-                disabled={!activeModel || sending || !instruction.trim()}
-                style={[
-                  styles.sendBtn,
-                  {
-                    backgroundColor: tokens.neutralSolid,
-                    opacity: !activeModel || sending || !instruction.trim() ? 0.45 : 1,
-                  },
-                ]}
-              >
-                {sending ? (
-                  <ActivityIndicator
-                    size="small"
-                    color={tokens.neutralSolidContrast}
-                  />
-                ) : (
+              {sending ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="停止生成"
+                  onPress={handleStop}
+                  style={[
+                    styles.sendBtn,
+                    {
+                      backgroundColor: tokens.dangerSoft,
+                      borderWidth: 1,
+                      borderColor: tokens.danger,
+                      flexDirection: "row",
+                      gap: 6,
+                    },
+                  ]}
+                >
+                  <ActivityIndicator size="small" color={tokens.dangerText} />
+                  <Text
+                    style={{
+                      color: tokens.dangerText,
+                      fontSize: Math.round(12 * s),
+                      fontWeight: "600",
+                    }}
+                  >
+                    停止
+                  </Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={() => void handleSend()}
+                  disabled={!activeModel || !instruction.trim()}
+                  style={[
+                    styles.sendBtn,
+                    {
+                      backgroundColor: tokens.neutralSolid,
+                      opacity: !activeModel || !instruction.trim() ? 0.45 : 1,
+                    },
+                  ]}
+                >
                   <Text
                     style={{
                       color: tokens.neutralSolidContrast,
@@ -1004,12 +1049,12 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
                   >
                     发送
                   </Text>
-                )}
-              </Pressable>
+                </Pressable>
+              )}
             </View>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

@@ -170,7 +170,8 @@ interface WriterMobileContextValue {
   testModel: (id: string) => Promise<void>;
   askActiveModelRaw: (
     systemPrompt: string,
-    userPrompt: string
+    userPrompt: string,
+    options?: { signal?: AbortSignal }
   ) => Promise<string | null>;
   sendCoWritePrompt: (params: {
     mode: CoWriteMode;
@@ -179,6 +180,7 @@ interface WriterMobileContextValue {
     mountedSkillIds: string[];
     mountedMaterialIds: string[];
     modelId?: string;
+    signal?: AbortSignal;
   }) => Promise<void>;
   generateOfflineDemoProposal: (
     mode: CoWriteMode,
@@ -1010,7 +1012,11 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const askActiveModelRaw = useCallback(
-    async (systemPrompt: string, userPrompt: string): Promise<string | null> => {
+    async (
+      systemPrompt: string,
+      userPrompt: string,
+      options?: { signal?: AbortSignal }
+    ): Promise<string | null> => {
       const chosenModel = resolveAccount(latest.current);
       if (!chosenModel) return null;
       const apiKey = await readSecretSecurely(modelSecretKey(chosenModel.id));
@@ -1020,6 +1026,7 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
         apiKey,
         systemPrompt,
         userPrompt,
+        signal: options?.signal,
       });
       recordUsage(chosenModel.id);
       return result;
@@ -1035,6 +1042,7 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       mountedSkillIds: string[];
       mountedMaterialIds: string[];
       modelId?: string;
+      signal?: AbortSignal;
     }) => {
       if (!activeBook || !activeFilePath) return;
       const chosenModel = resolveAccount(latest.current, params.modelId);
@@ -1099,6 +1107,7 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
           mountedMaterials,
           model: chosenModel,
           apiKey,
+          signal: params.signal,
         });
 
         recordUsage(chosenModel.id);
@@ -1124,17 +1133,19 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
           },
         }));
       } catch (err) {
+        const stoppedByUser = Boolean(params.signal?.aborted);
         const errMsg: ConversationMessage = {
           id: createStableId("msg"),
           role: "assistant",
           mode: params.mode,
           agentRole: params.agentRole ?? "coordinator",
-          content:
-            err instanceof Error
+          content: stoppedByUser
+            ? "已手动停止本轮生成，原稿未作任何变更。"
+            : err instanceof Error
               ? `请求未完成：${err.message}`
               : "模型请求失败，请检查网络连接或 API 配置。",
           modelLabel: chosenModel.label,
-          error: true,
+          error: !stoppedByUser,
           createdAt: new Date().toISOString(),
         };
         mutateState((prev) => ({

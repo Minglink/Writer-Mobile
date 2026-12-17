@@ -249,12 +249,56 @@ function normalizeEndpoint(baseUrl: string, defaultBase: string): string {
   return (baseUrl.trim() || defaultBase).replace(/\/+$/, "");
 }
 
+const DEFAULT_MODEL_TIMEOUT_MS = 90_000;
+
+function createScopedAbortController(
+  callerSignal?: AbortSignal,
+  timeoutMs = DEFAULT_MODEL_TIMEOUT_MS
+): {
+  signal: AbortSignal;
+  didTimeout: () => boolean;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onCallerAbort = () => {
+    controller.abort();
+  };
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort();
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
+
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      if (timer) clearTimeout(timer);
+      callerSignal?.removeEventListener("abort", onCallerAbort);
+    },
+  };
+}
+
 export async function callCustomModelText(params: {
   model: CustomModelConfig;
   apiKey: string;
   systemPrompt: string;
   userPrompt: string;
   fetcher?: typeof fetch;
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<string> {
   const { model, apiKey, systemPrompt, userPrompt } = params;
   const doFetch = params.fetcher ?? fetch;
@@ -263,138 +307,159 @@ export async function callCustomModelText(params: {
     throw new Error(`模型「${model.label}」尚未填写 API Key，请前往设置页配置。`);
   }
 
-  if (model.api === "anthropic-messages") {
-    const base = normalizeEndpoint(model.baseUrl, "https://api.anthropic.com");
-    const url = base.endsWith("/v1/messages")
-      ? base
-      : base.endsWith("/v1")
-        ? `${base}/messages`
-        : `${base}/v1/messages`;
-    const res = await doFetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": apiKey.trim(),
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: model.modelId,
-        max_tokens: model.maxTokens || 4096,
-        temperature: model.temperature,
-        system: systemPrompt,
-        messages: [{ role: "user", content: userPrompt }],
-      }),
-    });
-    const json = (await res.json().catch(() => ({}))) as Record<string, any>;
-    if (!res.ok) {
-      throw new Error(
-        json?.error?.message || `Anthropic 接口返回错误（HTTP ${res.status}）`
-      );
+  const scoped = createScopedAbortController(params.signal, params.timeoutMs);
+  try {
+    if (scoped.signal.aborted) {
+      throw new Error("已停止生成");
     }
-    const textBlocks = Array.isArray(json.content)
-      ? json.content
-          .filter((b: any) => b.type === "text")
-          .map((b: any) => String(b.text ?? ""))
-      : [];
-    return textBlocks.join("").trim();
-  }
 
-  if (model.api === "google-generative-ai") {
-    const base = normalizeEndpoint(
-      model.baseUrl,
-      "https://generativelanguage.googleapis.com/v1beta"
-    );
-    const url = `${base}/models/${encodeURIComponent(model.modelId)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-    const res = await doFetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: model.temperature,
-          maxOutputTokens: model.maxTokens || 4096,
+    if (model.api === "anthropic-messages") {
+      const base = normalizeEndpoint(model.baseUrl, "https://api.anthropic.com");
+      const url = base.endsWith("/v1/messages")
+        ? base
+        : base.endsWith("/v1")
+          ? `${base}/messages`
+          : `${base}/v1/messages`;
+      const res = await doFetch(url, {
+        method: "POST",
+        signal: scoped.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": apiKey.trim(),
+          "anthropic-version": "2023-06-01",
         },
-      }),
-    });
-    const json = (await res.json().catch(() => ({}))) as Record<string, any>;
-    if (!res.ok) {
-      throw new Error(
-        json?.error?.message || `Gemini 接口返回错误（HTTP ${res.status}）`
-      );
+        body: JSON.stringify({
+          model: model.modelId.trim(),
+          max_tokens: model.maxTokens || 4096,
+          temperature: model.temperature,
+          system: systemPrompt,
+          messages: [{ role: "user", content: userPrompt }],
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as Record<string, any>;
+      if (!res.ok) {
+        throw new Error(
+          json?.error?.message || `Anthropic 接口返回错误（HTTP ${res.status}）`
+        );
+      }
+      const textBlocks = Array.isArray(json.content)
+        ? json.content
+            .filter((b: any) => b.type === "text")
+            .map((b: any) => String(b.text ?? ""))
+        : [];
+      return textBlocks.join("").trim();
     }
-    const parts = json?.candidates?.[0]?.content?.parts ?? [];
-    return parts.map((p: any) => String(p.text ?? "")).join("").trim();
-  }
 
-  if (model.api === "openai-responses") {
-    const base = normalizeEndpoint(model.baseUrl, "https://api.openai.com/v1");
-    const url = base.endsWith("/responses") ? base : `${base}/responses`;
+    if (model.api === "google-generative-ai") {
+      const base = normalizeEndpoint(
+        model.baseUrl,
+        "https://generativelanguage.googleapis.com/v1beta"
+      );
+      const url = `${base}/models/${encodeURIComponent(model.modelId.trim())}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+      const res = await doFetch(url, {
+        method: "POST",
+        signal: scoped.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            temperature: model.temperature,
+            maxOutputTokens: model.maxTokens || 4096,
+          },
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as Record<string, any>;
+      if (!res.ok) {
+        throw new Error(
+          json?.error?.message || `Gemini 接口返回错误（HTTP ${res.status}）`
+        );
+      }
+      const parts = json?.candidates?.[0]?.content?.parts ?? [];
+      return parts.map((p: any) => String(p.text ?? "")).join("").trim();
+    }
+
+    if (model.api === "openai-responses") {
+      const base = normalizeEndpoint(model.baseUrl, "https://api.openai.com/v1");
+      const url = base.endsWith("/responses") ? base : `${base}/responses`;
+      const res = await doFetch(url, {
+        method: "POST",
+        signal: scoped.signal,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey.trim()}`,
+        },
+        body: JSON.stringify({
+          model: model.modelId.trim(),
+          instructions: systemPrompt,
+          input: userPrompt,
+          temperature: model.temperature,
+          max_output_tokens: model.maxTokens || 4096,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as Record<string, any>;
+      if (!res.ok) {
+        throw new Error(
+          json?.error?.message || `Responses 接口返回错误（HTTP ${res.status}）`
+        );
+      }
+      if (typeof json.output_text === "string" && json.output_text.trim()) {
+        return json.output_text.trim();
+      }
+      const outputs = Array.isArray(json.output) ? json.output : [];
+      const collected: string[] = [];
+      for (const item of outputs) {
+        for (const c of item?.content ?? []) {
+          if (typeof c?.text === "string") collected.push(c.text);
+        }
+      }
+      return collected.join("").trim();
+    }
+
+    const base = normalizeEndpoint(model.baseUrl, "https://api.deepseek.com/v1");
+    const url = base.endsWith("/chat/completions")
+      ? base
+      : `${base}/chat/completions`;
     const res = await doFetch(url, {
       method: "POST",
+      signal: scoped.signal,
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey.trim()}`,
       },
       body: JSON.stringify({
-        model: model.modelId,
-        instructions: systemPrompt,
-        input: userPrompt,
+        model: model.modelId.trim(),
         temperature: model.temperature,
-        max_output_tokens: model.maxTokens || 4096,
+        max_tokens: model.maxTokens || 4096,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
       }),
     });
     const json = (await res.json().catch(() => ({}))) as Record<string, any>;
     if (!res.ok) {
       throw new Error(
-        json?.error?.message || `Responses 接口返回错误（HTTP ${res.status}）`
+        json?.error?.message || `模型接口请求失败（HTTP ${res.status}）`
       );
     }
-    if (typeof json.output_text === "string" && json.output_text.trim()) {
-      return json.output_text.trim();
+    const content = json?.choices?.[0]?.message?.content;
+    if (typeof content === "string") return content.trim();
+    if (Array.isArray(content)) {
+      return content.map((c: any) => String(c?.text ?? "")).join("").trim();
     }
-    const outputs = Array.isArray(json.output) ? json.output : [];
-    const collected: string[] = [];
-    for (const item of outputs) {
-      for (const c of item?.content ?? []) {
-        if (typeof c?.text === "string") collected.push(c.text);
-      }
+    throw new Error("模型未返回有效文本内容。");
+  } catch (err) {
+    if (scoped.didTimeout()) {
+      throw new Error("模型响应超时，请检查网络连接或稍后重试。");
     }
-    return collected.join("").trim();
+    if (params.signal?.aborted) {
+      throw new Error("已停止生成");
+    }
+    throw err;
+  } finally {
+    scoped.cleanup();
   }
-
-  const base = normalizeEndpoint(model.baseUrl, "https://api.deepseek.com/v1");
-  const url = base.endsWith("/chat/completions")
-    ? base
-    : `${base}/chat/completions`;
-  const res = await doFetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey.trim()}`,
-    },
-    body: JSON.stringify({
-      model: model.modelId,
-      temperature: model.temperature,
-      max_tokens: model.maxTokens || 4096,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-    }),
-  });
-  const json = (await res.json().catch(() => ({}))) as Record<string, any>;
-  if (!res.ok) {
-    throw new Error(
-      json?.error?.message || `模型接口请求失败（HTTP ${res.status}）`
-    );
-  }
-  const content = json?.choices?.[0]?.message?.content;
-  if (typeof content === "string") return content.trim();
-  if (Array.isArray(content)) {
-    return content.map((c: any) => String(c?.text ?? "")).join("").trim();
-  }
-  throw new Error("模型未返回有效文本内容。");
 }
 
 export async function testCustomModelConnection(
@@ -408,6 +473,7 @@ export async function testCustomModelConnection(
     systemPrompt: "You are a connectivity check endpoint.",
     userPrompt: "请仅回复“连接正常”四个字。",
     fetcher,
+    timeoutMs: 25_000,
   });
   return reply.slice(0, 80) || "连接响应成功";
 }
@@ -456,6 +522,8 @@ export async function executeCoWriteTurn(params: {
   model: CustomModelConfig;
   apiKey: string;
   fetcher?: typeof fetch;
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<{
   replyText: string;
   proposal?: DiffProposal;
@@ -489,6 +557,8 @@ export async function executeCoWriteTurn(params: {
     systemPrompt: buildSystemPrompt(params.mode, agentRole),
     userPrompt,
     fetcher: params.fetcher,
+    signal: params.signal,
+    timeoutMs: params.timeoutMs,
   });
 
   if (isReadOnly) {

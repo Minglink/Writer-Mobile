@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -45,6 +45,16 @@ export const StudiosScreen: React.FC = () => {
 
   const [tool, setTool] = useState<StudioToolId>("brainhole");
   const [busy, setBusy] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const activeBookIdRef = useRef<string | null>(activeBook?.id ?? null);
+  activeBookIdRef.current = activeBook?.id ?? null;
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
 
   // 1. Brainhole state
   const [bhSeed, setBhSeed] = useState("寒门采珠户拾得需献祭寿元的仙门残账");
@@ -52,6 +62,12 @@ export const StudiosScreen: React.FC = () => {
   const [bhCards, setBhCards] = useState<BrainholeCard[]>(() =>
     generateStructuredBrainholes("寒门采珠户拾得需献祭寿元的仙门残账", "仙侠")
   );
+
+  useEffect(() => {
+    if (activeBook?.genre) {
+      setBhGenre(activeBook.genre);
+    }
+  }, [activeBook?.id, activeBook?.genre]);
 
   // 2. Imitation state
   const [imSource, setImSource] = useState(
@@ -104,34 +120,81 @@ export const StudiosScreen: React.FC = () => {
     [imSource, imResult]
   );
 
-  const handleRunBrainhole = async () => {
+  const handleStopStudio = () => {
+    abortRef.current?.abort();
+  };
+
+  const runStudioTurn = async (params: {
+    systemPrompt: string;
+    userPrompt: string;
+    requireSameBook?: boolean;
+    onApply: (llmOutput: string | null) => void;
+    successMessage: string;
+    errorFallback: string;
+  }) => {
+    if (busy) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const startBookId = activeBookIdRef.current;
     setBusy(true);
     try {
       const llm = await askActiveModelRaw(
-        "你是网文脑洞工坊主理人。请围绕给定种子生成3个反套路开篇脑洞，用简洁分段列出书名、前300字钩子、代价硬约束与首卷反转。",
-        `题材：${bhGenre}\n核心脑洞种子：${bhSeed}`
+        params.systemPrompt,
+        params.userPrompt,
+        { signal: controller.signal }
       );
-      if (llm) {
-        setBhCards([
-          {
-            id: `bh_${Date.now()}`,
-            title: `《AI 裂变脑洞 · ${bhGenre}》`,
-            genre: bhGenre,
-            hook: llm,
-            costRule: "已由当前默认大模型实时推演生成",
-            twist: "可直接点击下方一键开新书或收入素材库",
-          },
-          ...generateStructuredBrainholes(bhSeed, bhGenre).slice(0, 2),
-        ]);
-      } else {
-        setBhCards(generateStructuredBrainholes(bhSeed, bhGenre));
+      if (controller.signal.aborted) {
+        notify("已手动停止当前工坊推演", "info");
+        return;
       }
-      notify("已完成反套路脑洞裂变推演", "success");
+      if (params.requireSameBook && activeBookIdRef.current !== startBookId) {
+        notify("推演期间已切换作品，旧书结果已自动丢弃以防串书", "warning");
+        return;
+      }
+      params.onApply(llm);
+      notify(params.successMessage, "success");
     } catch (err) {
-      notify(err instanceof Error ? err.message : "脑洞推演异常", "danger");
+      if (controller.signal.aborted) {
+        notify("已手动停止当前工坊推演", "info");
+        return;
+      }
+      notify(
+        err instanceof Error ? err.message : params.errorFallback,
+        "danger"
+      );
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setBusy(false);
     }
+  };
+
+  const handleRunBrainhole = async () => {
+    await runStudioTurn({
+      systemPrompt:
+        "你是网文脑洞工坊主理人。请围绕给定种子生成3个反套路开篇脑洞，用简洁分段列出书名、前300字钩子、代价硬约束与首卷反转。",
+      userPrompt: `题材：${bhGenre}\n核心脑洞种子：${bhSeed}`,
+      onApply: (llm) => {
+        if (llm) {
+          setBhCards([
+            {
+              id: `bh_${Date.now()}`,
+              title: `《AI 裂变脑洞 · ${bhGenre}》`,
+              genre: bhGenre,
+              hook: llm,
+              costRule: "已由当前默认大模型实时推演生成",
+              twist: "可直接点击下方一键开新书或收入素材库",
+            },
+            ...generateStructuredBrainholes(bhSeed, bhGenre).slice(0, 2),
+          ]);
+        } else {
+          setBhCards(generateStructuredBrainholes(bhSeed, bhGenre));
+        }
+      },
+      successMessage: "已完成反套路脑洞裂变推演",
+      errorFallback: "脑洞推演异常",
+    });
   };
 
   const handleRunImitation = async () => {
@@ -139,105 +202,98 @@ export const StudiosScreen: React.FC = () => {
       notify("请先粘贴参考范文片段", "warning");
       return;
     }
-    setBusy(true);
-    try {
-      const llm = await askActiveModelRaw(
+    await runStudioTurn({
+      systemPrompt:
         "你是网文仿写工坊智能体。请仅提取参考范文的句式节奏、感官切入顺序与情绪张力骨架，彻底替换为目标新世界观与人物，严禁沿用原文四字以上连续词句。",
-        `【参考范文】\n${imSource}\n\n【目标新设定】\n${imTargetSetting}`
-      );
-      if (llm) {
-        setImResult(llm);
-      } else {
-        setImResult(
-          `风雪倒灌进哨塔铁门，督军指尖在征收册上重重一划：“天亮前交不出三管净水药剂，你们外城流民营的地热管道全部截断。”沈彻垂下眼睑，隔着粗布衣襟按住肋下那枚正在低频震颤的旧纪元星核（目标背景：${imTargetSetting.slice(0, 24)}）。`
-        );
-      }
-      notify("已生成换壳仿写稿并完成 4-gram 查重核验", "success");
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "仿写生成失败", "danger");
-    } finally {
-      setBusy(false);
-    }
+      userPrompt: `【参考范文】\n${imSource}\n\n【目标新设定】\n${imTargetSetting}`,
+      onApply: (llm) => {
+        if (llm) {
+          setImResult(llm);
+        } else {
+          setImResult(
+            `风雪倒灌进哨塔铁门，督军指尖在征收册上重重一划：“天亮前交不出三管净水药剂，你们外城流民营的地热管道全部截断。”沈彻垂下眼睑，隔着粗布衣襟按住肋下那枚正在低频震颤的旧纪元星核（目标背景：${imTargetSetting.slice(0, 24)}）。`
+          );
+        }
+      },
+      successMessage: "已生成换壳仿写稿并完成 4-gram 查重核验",
+      errorFallback: "仿写生成失败",
+    });
   };
 
   const handleRunTheater = async () => {
-    setBusy(true);
-    try {
-      const castSummary = bookCharacters
-        .map((c) => `- ${c.name}：${c.profile || "性格鲜明、利益优先"}`)
-        .join("\n");
-      const llm = await askActiveModelRaw(
+    const castSummary = bookCharacters
+      .map((c) => `- ${c.name}：${c.profile || "性格鲜明、利益优先"}`)
+      .join("\n");
+    await runStudioTurn({
+      systemPrompt:
         "你是人物剧场导演。请严格按出场角色档案与语言指纹演绎一场高张力潜台词对手戏，只写动作细节与对白，不写旁白总结。",
-        `【当前书登场角色】\n${castSummary}\n\n【试演冲突情境】\n${thPrompt}`
-      );
-      if (llm) {
-        setThStageText(llm);
-      } else {
-        const c1 = bookCharacters[0]?.name ?? "陆沉";
-        const c2 = bookCharacters[1]?.name ?? "赵管事";
-        setThStageText(
-          [
-            `底舱油灯昏黄，海水拍击船壳的闷响一声紧似一声。`,
-            "",
-            `${c1}将浸湿的麻绳搁在木桶沿上，目光未抬：“这枚珠子表面的红丝还没褪净，现在开匣，甲板上那几位怕是都睡不踏实。”`,
-            "",
-            `${c2}盯着那只半掩的樟木匣，停顿两息才缓缓收回手：“你倒比你爹懂规矩。说吧，要抵今年的税，还是要换明早下船的路引？”`,
-          ].join("\n")
-        );
-      }
-      notify("已完成人物剧场对手戏试演", "success");
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "剧场试演失败", "danger");
-    } finally {
-      setBusy(false);
-    }
+      userPrompt: `【当前书登场角色】\n${castSummary}\n\n【试演冲突情境】\n${thPrompt}`,
+      requireSameBook: true,
+      onApply: (llm) => {
+        if (llm) {
+          setThStageText(llm);
+        } else {
+          const c1 = bookCharacters[0]?.name ?? "陆沉";
+          const c2 = bookCharacters[1]?.name ?? "赵管事";
+          setThStageText(
+            [
+              `底舱油灯昏黄，海水拍击船壳的闷响一声紧似一声。`,
+              "",
+              `${c1}将浸湿的麻绳搁在木桶沿上，目光未抬：“这枚珠子表面的红丝还没褪净，现在开匣，甲板上那几位怕是都睡不踏实。”`,
+              "",
+              `${c2}盯着那只半掩的樟木匣，停顿两息才缓缓收回手：“你倒比你爹懂规矩。说吧，要抵今年的税，还是要换明早下船的路引？”`,
+            ].join("\n")
+          );
+        }
+      },
+      successMessage: "已完成人物剧场对手戏试演",
+      errorFallback: "剧场试演失败",
+    });
   };
 
   const handleRunDecompose = async () => {
-    setBusy(true);
-    try {
-      const promptBody =
-        decMode === "book"
-          ? `请拆解以下名作片段的开篇钩子、感官密度与断章技法，浓缩为一条可复用的写作技能指令：\n${decSource}`
-          : `请对比以下【初稿】与【精修稿】，提炼作者的个人改稿偏好并浓缩为一条可复用的精修技能指令：\n【初稿】${decSource}\n【精修稿】${decRevised}`;
-      const llm = await askActiveModelRaw(
-        "你是拆书炼技与改稿复盘专家，请直接输出精炼可执行的技法规则。",
-        promptBody
-      );
-      if (llm) {
-        setDecSkillPrompt(llm);
-      } else {
-        setDecSkillPrompt(
-          decMode === "book"
-            ? "拆书提炼技法：1. 冲突切入不写背景铺垫，首句即给出时间死线与量化筹码压力；2. 对白采取“上位者施压 → 旁人恐慌衬托 → 主角沉默摸底牌”三角结构；3. 段尾落在具体器物异变。"
-            : "改稿复盘个人习惯：1. 将“眯着眼”“心中暗想”等弱动词全部替换为具象肢体发力动作；2. 删去句末解释性补充，保留潜台词留白；3. 严格锚定时间与银两数额不变。"
-        );
-      }
-      notify("已提炼可复用写作技能，点击下方可一键存入技能库", "success");
-    } finally {
-      setBusy(false);
-    }
+    const promptBody =
+      decMode === "book"
+        ? `请拆解以下名作片段的开篇钩子、感官密度与断章技法，浓缩为一条可复用的写作技能指令：\n${decSource}`
+        : `请对比以下【初稿】与【精修稿】，提炼作者的个人改稿偏好并浓缩为一条可复用的精修技能指令：\n【初稿】${decSource}\n【精修稿】${decRevised}`;
+    await runStudioTurn({
+      systemPrompt: "你是拆书炼技与改稿复盘专家，请直接输出精炼可执行的技法规则。",
+      userPrompt: promptBody,
+      onApply: (llm) => {
+        if (llm) {
+          setDecSkillPrompt(llm);
+        } else {
+          setDecSkillPrompt(
+            decMode === "book"
+              ? "拆书提炼技法：1. 冲突切入不写背景铺垫，首句即给出时间死线与量化筹码压力；2. 对白采取“上位者施压 → 旁人恐慌衬托 → 主角沉默摸底牌”三角结构；3. 段尾落在具体器物异变。"
+              : "改稿复盘个人习惯：1. 将“眯着眼”“心中暗想”等弱动词全部替换为具象肢体发力动作；2. 删去句末解释性补充，保留潜台词留白；3. 严格锚定时间与银两数额不变。"
+          );
+        }
+      },
+      successMessage: "已提炼可复用写作技能，点击下方可一键存入技能库",
+      errorFallback: "拆书提炼失败",
+    });
   };
 
   const handleRunIdentity = async () => {
-    setBusy(true);
-    try {
-      const bookTitle = activeBook?.title ?? "未命名新作";
-      const bookGenre = activeBook?.genre ?? "仙侠";
-      const llm = await askActiveModelRaw(
+    const bookTitle = activeBook?.title ?? "未命名新作";
+    const bookGenre = activeBook?.genre ?? "仙侠";
+    await runStudioTurn({
+      systemPrompt:
         "你是网文书名与黄金简介包装主编。请给出2组高点击率备选书名与120字黄金三段式简介（困境钩子+金手指反差+长线悬念）。",
-        `原书名：${bookTitle}\n题材：${bookGenre}\n设定：${activeBook?.files["long/plot/book-line.md"] ?? ""}`
-      );
-      if (llm) {
-        setIdCandidates((prev) => [
-          { title: `${bookTitle}·高点击包装版`, synopsis: llm },
-          ...prev.slice(0, 1),
-        ]);
-      }
-      notify("已刷新书名与黄金简介候选方案", "success");
-    } finally {
-      setBusy(false);
-    }
+      userPrompt: `原书名：${bookTitle}\n题材：${bookGenre}\n设定：${activeBook?.files["long/plot/book-line.md"] ?? ""}`,
+      requireSameBook: true,
+      onApply: (llm) => {
+        if (llm) {
+          setIdCandidates((prev) => [
+            { title: `${bookTitle}·高点击包装版`, synopsis: llm },
+            ...prev.slice(0, 1),
+          ]);
+        }
+      },
+      successMessage: "已刷新书名与黄金简介候选方案",
+      errorFallback: "书名简介生成失败",
+    });
   };
 
   return (
@@ -245,29 +301,60 @@ export const StudiosScreen: React.FC = () => {
       <View
         style={[
           styles.topBar,
+          styles.rowBetween,
           { borderBottomColor: tokens.themeLineSoft },
         ]}
       >
-        <Text
-          style={{
-            fontSize: Math.round(10 * s),
-            letterSpacing: 1.2,
-            color: tokens.textTertiary,
-            fontWeight: "600",
-          }}
-        >
-          CREATIVE STUDIOS · 创作工坊与拆书炼技
-        </Text>
-        <Text
-          style={{
-            fontSize: Math.round(20 * s),
-            fontWeight: "600",
-            color: tokens.textPrimary,
-            marginTop: 2,
-          }}
-        >
-          五大创作工坊
-        </Text>
+        <View style={{ flex: 1 }}>
+          <Text
+            style={{
+              fontSize: Math.round(10 * s),
+              letterSpacing: 1.2,
+              color: tokens.textTertiary,
+              fontWeight: "600",
+            }}
+          >
+            CREATIVE STUDIOS · 创作工坊与拆书炼技
+          </Text>
+          <Text
+            style={{
+              fontSize: Math.round(20 * s),
+              fontWeight: "600",
+              color: tokens.textPrimary,
+              marginTop: 2,
+            }}
+          >
+            五大创作工坊
+          </Text>
+        </View>
+        {busy && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="停止推演"
+            onPress={handleStopStudio}
+            style={[
+              styles.secondaryBtn,
+              {
+                backgroundColor: tokens.dangerSoft,
+                borderColor: tokens.danger,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+              },
+            ]}
+          >
+            <ActivityIndicator size="small" color={tokens.dangerText} />
+            <Text
+              style={{
+                fontSize: Math.round(12 * s),
+                fontWeight: "600",
+                color: tokens.dangerText,
+              }}
+            >
+              停止推演
+            </Text>
+          </Pressable>
+        )}
       </View>
 
       {/* Studio Selector Strip */}

@@ -24,9 +24,16 @@ const PROVIDER_TEMPLATES: ReadonlyArray<{
   baseUrl: string;
 }> = [
   {
-    label: "DeepSeek V3 / R1",
+    label: "DeepSeek V3",
     provider: "DeepSeek",
     modelId: "deepseek-chat",
+    api: "openai-completions",
+    baseUrl: "https://api.deepseek.com/v1",
+  },
+  {
+    label: "DeepSeek R1",
+    provider: "DeepSeek",
+    modelId: "deepseek-reasoner",
     api: "openai-completions",
     baseUrl: "https://api.deepseek.com/v1",
   },
@@ -45,18 +52,39 @@ const PROVIDER_TEMPLATES: ReadonlyArray<{
     baseUrl: "https://api.anthropic.com",
   },
   {
-    label: "Google Gemini",
+    label: "Gemini Pro",
     provider: "Google",
     modelId: "gemini-2.5-pro",
     api: "google-generative-ai",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta",
   },
   {
-    label: "硅基流动 SiliconFlow",
+    label: "Gemini Flash",
+    provider: "Google",
+    modelId: "gemini-2.5-flash",
+    api: "google-generative-ai",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+  },
+  {
+    label: "硅基流动",
     provider: "SiliconFlow",
     modelId: "deepseek-ai/DeepSeek-V3",
     api: "openai-completions",
     baseUrl: "https://api.siliconflow.cn/v1",
+  },
+  {
+    label: "OpenRouter",
+    provider: "OpenRouter",
+    modelId: "deepseek/deepseek-chat",
+    api: "openai-completions",
+    baseUrl: "https://openrouter.ai/api/v1",
+  },
+  {
+    label: "本地 Ollama",
+    provider: "Ollama",
+    modelId: "qwen2.5:14b",
+    api: "openai-completions",
+    baseUrl: "http://127.0.0.1:11434/v1",
   },
 ];
 
@@ -229,8 +257,14 @@ export function ModelAccounts() {
       return;
     }
     await saveCustomModel({
-      ...draft,
-      apiKey: key,
+      label: draft.label.trim(),
+      provider: draft.provider.trim(),
+      modelId: draft.modelId.trim(),
+      api: draft.api,
+      baseUrl: draft.baseUrl.trim(),
+      group: draft.group.trim(),
+      note: draft.note.trim(),
+      apiKey: key.trim(),
       id: editing === "new" ? undefined : editing.id,
       temperature: editing === "new" ? 0.7 : editing.temperature,
       maxTokens: editing === "new" ? 4096 : editing.maxTokens,
@@ -261,12 +295,14 @@ export function ModelAccounts() {
           >
             {PROVIDER_TEMPLATES.map((tpl) =>
               button(
-                tpl.provider,
+                tpl.label,
                 () => {
                   setDraft({ ...draft, ...tpl });
                   setKey("");
                 },
-                draft.provider === tpl.provider ? "active" : "normal"
+                draft.baseUrl === tpl.baseUrl && draft.modelId === tpl.modelId
+                  ? "active"
+                  : "normal"
               )
             )}
           </ScrollView>

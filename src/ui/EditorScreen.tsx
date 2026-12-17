@@ -1,6 +1,8 @@
 import * as Clipboard from "expo-clipboard";
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
+  FlatList,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -14,8 +16,14 @@ import {
   countManuscriptWords,
   DESKTOP_CHARACTER_TYPES,
   type DesktopCharacterGroupId,
+  resolveAdjacentTreeNode,
 } from "../core/book-factory";
 import { LONG_STAGE_META } from "../core/genres";
+import {
+  applyQuickPunctuation,
+  QUICK_PUNCTUATION_ITEMS,
+  type QuickPunctuationId,
+} from "../core/manuscript-input";
 import { runManuscriptAudit } from "../core/studios-and-audit";
 import type { ManuscriptMatch } from "../core/manuscript-search";
 import type { LongStageId } from "../core/types";
@@ -131,9 +139,25 @@ export const EditorScreen: React.FC = () => {
   }, [activeFileContent]);
   const [bookSearchModalOpen, setBookSearchModalOpen] = useState(false);
   const [bookSearchQuery, setBookSearchQuery] = useState("");
+  const [bookSearchLimit, setBookSearchLimit] = useState(50);
+  const [drawerFilter, setDrawerFilter] = useState("");
+  const [quickBarVisible, setQuickBarVisible] = useState(true);
+  const selectionRef = useRef<{ start: number; end: number }>({
+    start: activeFileContent.length,
+    end: activeFileContent.length,
+  });
   const [auditModalOpen, setAuditModalOpen] = useState(false);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
   const [snapshotLabelInput, setSnapshotLabelInput] = useState("");
+
+  useEffect(() => {
+    const end = activeFileContent.length;
+    selectionRef.current = { start: end, end };
+  }, [documentKey]);
+
+  useEffect(() => {
+    setBookSearchLimit(50);
+  }, [bookSearchQuery]);
 
   const [newTitleInput, setNewTitleInput] = useState("");
   const [newCharName, setNewCharName] = useState("");
@@ -161,6 +185,89 @@ export const EditorScreen: React.FC = () => {
     if (activeBook.spaceType !== "long") return treeNodes;
     return treeNodes.filter((n) => n.stage === drawerStage);
   }, [activeBook, treeNodes, drawerStage, treeVisible]);
+
+  const filteredDrawerNodes = useMemo(() => {
+    const keyword = drawerFilter.trim().toLowerCase();
+    if (!keyword) return stageFilteredNodes;
+    return stageFilteredNodes.filter(
+      (n) =>
+        n.title.toLowerCase().includes(keyword) ||
+        (n.subtitle?.toLowerCase().includes(keyword) ?? false)
+    );
+  }, [stageFilteredNodes, drawerFilter]);
+
+  const prevAdjacentNode = useMemo(
+    () =>
+      activeBook
+        ? resolveAdjacentTreeNode(
+            treeNodes,
+            selectedNode?.id,
+            activeBook.spaceType,
+            -1
+          )
+        : null,
+    [activeBook, treeNodes, selectedNode?.id]
+  );
+
+  const nextAdjacentNode = useMemo(
+    () =>
+      activeBook
+        ? resolveAdjacentTreeNode(
+            treeNodes,
+            selectedNode?.id,
+            activeBook.spaceType,
+            1
+          )
+        : null,
+    [activeBook, treeNodes, selectedNode?.id]
+  );
+
+  const previewLines = useMemo(
+    () =>
+      activeFileContent.trim()
+        ? activeFileContent.split("\n")
+        : ["（当前文稿暂无内容）"],
+    [activeFileContent]
+  );
+
+  const handleQuickPunctuation = useCallback(
+    (itemId: QuickPunctuationId) => {
+      let currentSelection = selectionRef.current;
+      if (Platform.OS === "web" && editor.current) {
+        const area = editor.current as unknown as HTMLTextAreaElement;
+        if (
+          typeof area.selectionStart === "number" &&
+          typeof area.selectionEnd === "number"
+        ) {
+          currentSelection = {
+            start: area.selectionStart,
+            end: area.selectionEnd,
+          };
+        }
+      }
+      const next = applyQuickPunctuation(
+        activeFileContent,
+        currentSelection,
+        itemId
+      );
+      selectionRef.current = next.selection;
+      editActiveFile(next.text);
+      const input = editor.current;
+      if (!input) return;
+      requestAnimationFrame(() => {
+        if (editor.current !== input) return;
+        if (Platform.OS === "web") {
+          const area = input as unknown as HTMLTextAreaElement;
+          area.focus();
+          area.setSelectionRange(next.selection.start, next.selection.end);
+        } else {
+          input.focus();
+          input.setSelection(next.selection.start, next.selection.end);
+        }
+      });
+    },
+    [activeFileContent, editActiveFile]
+  );
 
   const bookSearchHits = useMemo(
     () =>
@@ -685,137 +792,297 @@ export const EditorScreen: React.FC = () => {
       )}
 
       {/* 5. Main Book-Page Writing & Reading Surface */}
-      {viewMode === "edit" ? (
-        <View style={[styles.editorScroll, { paddingHorizontal: 18, paddingTop: 18 }]}>
-          <Text
-            style={{
-              fontSize: Math.round(19 * s),
-              fontWeight: "600",
-              color: tokens.textPrimary,
-              fontFamily: tokens.editorFontFamily,
-              marginBottom: 12,
-            }}
-          >
-            {activeFileTitle}
-          </Text>
-          <TextInput
-            key={documentKey}
-            ref={editor}
-            value={activeFileContent}
-            onChangeText={editActiveFile}
-            multiline
-            placeholder="在书页上落笔第一行正文，或点击右上角「✦ 编剧室」呼出六角色协同脑暴/续写……"
-            placeholderTextColor={tokens.textTertiary}
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        {viewMode === "edit" ? (
+          <View
             style={[
-              styles.proseInput,
-              {
-                color: tokens.textPrimary,
-                fontSize: tokens.editorFontSize,
-                lineHeight: Math.round(tokens.editorFontSize * 1.75),
-                fontFamily: tokens.editorFontFamily,
-              },
+              styles.editorScroll,
+              { paddingHorizontal: 18, paddingTop: 18 },
             ]}
-          />
-        </View>
-      ) : (
-        <ScrollView
-          style={styles.editorScroll}
-          contentContainerStyle={{
-            paddingHorizontal: 20,
-            paddingTop: 18,
-            paddingBottom: 42,
-          }}
-        >
-          <Text
-            style={{
-              fontSize: Math.round(20 * s),
-              fontWeight: "600",
-              color: tokens.textPrimary,
-              fontFamily: tokens.editorFontFamily,
-              marginBottom: 14,
-            }}
           >
-            {activeFileTitle}
-          </Text>
-          {(activeFileContent.trim()
-            ? activeFileContent.split("\n")
-            : ["（当前文稿暂无内容）"]
-          ).map((line, idx) => {
-            const trimmed = line.trim();
-            if (!trimmed) {
-              return <View key={idx} style={{ height: 10 }} />;
-            }
-            const isH1 = trimmed.startsWith("# ");
-            const isH2 = trimmed.startsWith("## ");
-            const isQuote = trimmed.startsWith("> ");
-            return (
-              <Text
-                key={idx}
-                style={{
-                  fontSize: isH1
-                    ? tokens.editorFontSize + 4
-                    : isH2
-                      ? tokens.editorFontSize + 2
-                      : tokens.editorFontSize,
-                  fontWeight: isH1 || isH2 ? "600" : "400",
-                  color: isQuote ? tokens.textSecondary : tokens.textPrimary,
-                  lineHeight: Math.round(tokens.editorFontSize * 1.8),
+            <Text
+              style={{
+                fontSize: Math.round(19 * s),
+                fontWeight: "600",
+                color: tokens.textPrimary,
+                fontFamily: tokens.editorFontFamily,
+                marginBottom: 12,
+              }}
+            >
+              {activeFileTitle}
+            </Text>
+            <TextInput
+              key={documentKey}
+              ref={editor}
+              value={activeFileContent}
+              onChangeText={editActiveFile}
+              onSelectionChange={(event) => {
+                selectionRef.current = event.nativeEvent.selection;
+              }}
+              multiline
+              placeholder="在书页上落笔第一行正文，或点击右上角「✦ 编剧室」呼出六角色协同脑暴/续写……"
+              placeholderTextColor={tokens.textTertiary}
+              style={[
+                styles.proseInput,
+                {
+                  color: tokens.textPrimary,
+                  fontSize: tokens.editorFontSize,
+                  lineHeight: Math.round(tokens.editorFontSize * 1.75),
                   fontFamily: tokens.editorFontFamily,
-                  marginBottom: 8,
-                  paddingLeft: isQuote ? 10 : 0,
-                  borderLeftWidth: isQuote ? 2 : 0,
-                  borderLeftColor: tokens.accent,
+                },
+              ]}
+            />
+          </View>
+        ) : (
+          <FlatList
+            style={styles.editorScroll}
+            data={previewLines}
+            keyExtractor={(_, idx) => String(idx)}
+            initialNumToRender={28}
+            maxToRenderPerBatch={28}
+            windowSize={7}
+            contentContainerStyle={{
+              paddingHorizontal: 20,
+              paddingTop: 18,
+              paddingBottom: 42,
+            }}
+            ListHeaderComponent={
+              <Text
+                style={{
+                  fontSize: Math.round(20 * s),
+                  fontWeight: "600",
+                  color: tokens.textPrimary,
+                  fontFamily: tokens.editorFontFamily,
+                  marginBottom: 14,
                 }}
               >
-                {trimmed.replace(/^#{1,3}\s+|^>\s+/, "")}
+                {activeFileTitle}
               </Text>
-            );
-          })}
-        </ScrollView>
-      )}
+            }
+            renderItem={({ item: line }) => {
+              const trimmed = line.trim();
+              if (!trimmed) {
+                return <View style={{ height: 10 }} />;
+              }
+              const isH1 = trimmed.startsWith("# ");
+              const isH2 = trimmed.startsWith("## ");
+              const isQuote = trimmed.startsWith("> ");
+              return (
+                <Text
+                  style={{
+                    fontSize: isH1
+                      ? tokens.editorFontSize + 4
+                      : isH2
+                        ? tokens.editorFontSize + 2
+                        : tokens.editorFontSize,
+                    fontWeight: isH1 || isH2 ? "600" : "400",
+                    color: isQuote ? tokens.textSecondary : tokens.textPrimary,
+                    lineHeight: Math.round(tokens.editorFontSize * 1.8),
+                    fontFamily: tokens.editorFontFamily,
+                    marginBottom: 8,
+                    paddingLeft: isQuote ? 10 : 0,
+                    borderLeftWidth: isQuote ? 2 : 0,
+                    borderLeftColor: tokens.accent,
+                  }}
+                >
+                  {trimmed.replace(/^#{1,3}\s+|^>\s+/, "")}
+                </Text>
+              );
+            }}
+          />
+        )}
 
-      {/* 6. Unified Bottom Status Bar */}
-      <View
-        style={[
-          styles.statusBar,
-          {
-            backgroundColor: tokens.surfaceMuted,
-            borderTopColor: tokens.themeLineSoft,
-          },
-        ]}
-      >
-        <Text
-          style={{
-            fontSize: Math.round(11 * s),
-            color: tokens.textSecondary,
-          }}
+        {/* 5b. Chinese Web-Novel Quick Punctuation & Indent Bar (Edit mode) */}
+        {viewMode === "edit" && quickBarVisible && (
+          <View
+            style={[
+              styles.quickBar,
+              {
+                backgroundColor: tokens.surfaceRaised,
+                borderTopColor: tokens.themeLineSoft,
+              },
+            ]}
+          >
+            <ScrollView
+              horizontal
+              keyboardShouldPersistTaps="always"
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.quickBarContent}
+            >
+              {QUICK_PUNCTUATION_ITEMS.map((item) => (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.accessibilityLabel}
+                  onPress={() => handleQuickPunctuation(item.id)}
+                  style={({ pressed }) => [
+                    styles.quickChip,
+                    {
+                      backgroundColor: pressed
+                        ? tokens.surfaceSelected
+                        : tokens.surfaceMain,
+                      borderColor: tokens.themeLineSoft,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: Math.round(12 * s),
+                      fontWeight: "600",
+                      color: tokens.textPrimary,
+                    }}
+                  >
+                    {item.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* 6. Unified Bottom Status Bar */}
+        <View
+          style={[
+            styles.statusBar,
+            {
+              backgroundColor: tokens.surfaceMuted,
+              borderTopColor: tokens.themeLineSoft,
+            },
+          ]}
         >
-          当前 {wordCount.toLocaleString()} 字
-        </Text>
-        <Text
-          numberOfLines={1}
-          style={{
-            flex: 1,
-            textAlign: "center",
-            fontSize: Math.round(10.5 * s),
-            color: tokens.textTertiary,
-            marginHorizontal: 8,
-          }}
-        >
-          {activeFileTitle}
-        </Text>
-        <Text
-          style={{
-            fontSize: Math.round(11 * s),
-            color:
-              saveStatus === "failed" ? tokens.dangerText :
-              saveStatus === "saved" ? tokens.success : tokens.textSecondary,
-            fontWeight: "500",
-          }}
-        >
-          {saveStatus === "failed" ? "● 未保存" : saveStatus === "saved" ? "● 已保存" : "◌ 保存中"}
-        </Text>
-      </View>
+          <View style={styles.statusGroup}>
+            {(prevAdjacentNode || nextAdjacentNode) && (
+              <View style={styles.stepperGroup}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="上一章或上一节"
+                  disabled={!prevAdjacentNode}
+                  onPress={() => {
+                    if (prevAdjacentNode) selectNode(prevAdjacentNode.id);
+                  }}
+                  style={[
+                    styles.stepperBtn,
+                    {
+                      borderColor: tokens.themeLineSoft,
+                      backgroundColor: tokens.surfaceMain,
+                      opacity: prevAdjacentNode ? 1 : 0.38,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: Math.round(10.5 * s),
+                      color: tokens.textSecondary,
+                      fontWeight: "600",
+                    }}
+                  >
+                    ‹ 上篇
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="下一章或下一节"
+                  disabled={!nextAdjacentNode}
+                  onPress={() => {
+                    if (nextAdjacentNode) selectNode(nextAdjacentNode.id);
+                  }}
+                  style={[
+                    styles.stepperBtn,
+                    {
+                      borderColor: tokens.themeLineSoft,
+                      backgroundColor: tokens.surfaceMain,
+                      opacity: nextAdjacentNode ? 1 : 0.38,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: Math.round(10.5 * s),
+                      color: tokens.textSecondary,
+                      fontWeight: "600",
+                    }}
+                  >
+                    下篇 ›
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+            <Text
+              style={{
+                fontSize: Math.round(11 * s),
+                color: tokens.textSecondary,
+              }}
+            >
+              {wordCount.toLocaleString()} 字
+            </Text>
+          </View>
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              textAlign: "center",
+              fontSize: Math.round(10.5 * s),
+              color: tokens.textTertiary,
+              marginHorizontal: 6,
+            }}
+          >
+            {activeFileTitle}
+          </Text>
+          <View style={styles.statusGroup}>
+            {viewMode === "edit" && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="切换快捷标点栏"
+                onPress={() => setQuickBarVisible((prev) => !prev)}
+                style={[
+                  styles.stepperBtn,
+                  {
+                    borderColor: quickBarVisible
+                      ? tokens.accent
+                      : tokens.themeLineSoft,
+                    backgroundColor: quickBarVisible
+                      ? tokens.accentSoft
+                      : tokens.surfaceMain,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: Math.round(10.5 * s),
+                    color: quickBarVisible
+                      ? tokens.accent
+                      : tokens.textSecondary,
+                    fontWeight: "600",
+                  }}
+                >
+                  标点
+                </Text>
+              </Pressable>
+            )}
+            <Text
+              style={{
+                fontSize: Math.round(11 * s),
+                color:
+                  saveStatus === "failed"
+                    ? tokens.dangerText
+                    : saveStatus === "saved"
+                      ? tokens.success
+                      : tokens.textSecondary,
+                fontWeight: "500",
+              }}
+            >
+              {saveStatus === "failed"
+                ? "● 未保存"
+                : saveStatus === "saved"
+                  ? "● 已保存"
+                  : "◌ 保存中"}
+            </Text>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
 
       {/* Directory Tree Drawer Modal */}
       <Modal
@@ -924,16 +1191,79 @@ export const EditorScreen: React.FC = () => {
               </View>
             )}
 
-            <ScrollView
+            {(stageFilteredNodes.length > 5 || drawerFilter.length > 0) && (
+              <View
+                style={[
+                  styles.drawerFilterRow,
+                  { borderBottomColor: tokens.themeLineSoft },
+                ]}
+              >
+                <TextInput
+                  value={drawerFilter}
+                  onChangeText={setDrawerFilter}
+                  placeholder={`筛选目录（共 ${stageFilteredNodes.length} 项）…`}
+                  placeholderTextColor={tokens.textTertiary}
+                  style={[
+                    styles.drawerInput,
+                    {
+                      backgroundColor: tokens.surfaceMain,
+                      borderColor: tokens.themeLineSoft,
+                      color: tokens.textPrimary,
+                      fontSize: Math.round(12 * s),
+                    },
+                  ]}
+                />
+                {drawerFilter.length > 0 && (
+                  <Pressable
+                    onPress={() => setDrawerFilter("")}
+                    style={[
+                      styles.drawerStageBtn,
+                      {
+                        backgroundColor: tokens.surfaceMain,
+                        borderColor: tokens.themeLineSoft,
+                        justifyContent: "center",
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: Math.round(11 * s),
+                        color: tokens.textSecondary,
+                      }}
+                    >
+                      清空
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+
+            <FlatList
               style={{ flex: 1 }}
+              data={filteredDrawerNodes}
+              keyExtractor={(node) => node.id}
+              initialNumToRender={24}
+              maxToRenderPerBatch={24}
+              windowSize={7}
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={{ padding: 12, gap: 6 }}
-            >
-              {stageFilteredNodes.map((node) => {
+              ListEmptyComponent={
+                <Text
+                  style={{
+                    fontSize: Math.round(12 * s),
+                    color: tokens.textTertiary,
+                    textAlign: "center",
+                    paddingVertical: 18,
+                  }}
+                >
+                  未找到匹配的目录条目
+                </Text>
+              }
+              renderItem={({ item: node }) => {
                 const isSelected = node.id === selectedNode?.id;
                 const subtitle = node.subtitle;
                 return (
                   <Pressable
-                    key={node.id}
                     onPress={() => {
                       selectNode(node.id);
                       setTreeVisible(false);
@@ -975,8 +1305,8 @@ export const EditorScreen: React.FC = () => {
                     )}
                   </Pressable>
                 );
-              })}
-            </ScrollView>
+              }}
+            />
 
             {/* Stage-Aware Deep Structural Creation Footer */}
             <View
@@ -1416,25 +1746,75 @@ export const EditorScreen: React.FC = () => {
                 ]}
               />
 
-              <ScrollView
+              <FlatList
+                style={{ flex: 1 }}
+                data={bookSearchHits.slice(0, bookSearchLimit)}
+                keyExtractor={(hit) => `${hit.nodeId}:${hit.path}`}
+                initialNumToRender={20}
+                maxToRenderPerBatch={24}
+                windowSize={7}
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={{ gap: 8, paddingBottom: 20 }}
-              >
-                {bookSearchQuery.trim() && bookSearchHits.length === 0 && (
-                  <Text
-                    style={{
-                      fontSize: Math.round(12.5 * s),
-                      color: tokens.textTertiary,
-                      textAlign: "center",
-                      paddingVertical: 20,
-                    }}
-                  >
-                    未在全书文档中找到「{bookSearchQuery}」
-                  </Text>
-                )}
-                {bookSearchHits.map((hit) => (
+                ListHeaderComponent={
+                  bookSearchHits.length > 0 ? (
+                    <Text
+                      style={{
+                        fontSize: Math.round(11.5 * s),
+                        color: tokens.textTertiary,
+                      }}
+                    >
+                      共匹配 {bookSearchHits.length} 篇文稿
+                      {bookSearchHits.length > bookSearchLimit
+                        ? `（当前展示前 ${bookSearchLimit} 篇）`
+                        : ""}
+                    </Text>
+                  ) : undefined
+                }
+                ListEmptyComponent={
+                  bookSearchQuery.trim() ? (
+                    <Text
+                      style={{
+                        fontSize: Math.round(12.5 * s),
+                        color: tokens.textTertiary,
+                        textAlign: "center",
+                        paddingVertical: 20,
+                      }}
+                    >
+                      未在全书文档中找到「{bookSearchQuery}」
+                    </Text>
+                  ) : undefined
+                }
+                ListFooterComponent={
+                  bookSearchHits.length > bookSearchLimit ? (
+                    <Pressable
+                      onPress={() =>
+                        setBookSearchLimit((prev) => prev + 50)
+                      }
+                      style={[
+                        styles.headerActionBtn,
+                        {
+                          alignSelf: "center",
+                          backgroundColor: tokens.surfaceMuted,
+                          borderColor: tokens.themeLineSoft,
+                          marginTop: 6,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: Math.round(12 * s),
+                          fontWeight: "600",
+                          color: tokens.textPrimary,
+                        }}
+                      >
+                        加载更多结果（剩余{" "}
+                        {bookSearchHits.length - bookSearchLimit} 篇）
+                      </Text>
+                    </Pressable>
+                  ) : undefined
+                }
+                renderItem={({ item: hit }) => (
                   <Pressable
-                    key={`${hit.nodeId}:${hit.path}`}
                     onPress={() => {
                       setViewMode("edit");
                       const jump = {
@@ -1493,8 +1873,8 @@ export const EditorScreen: React.FC = () => {
                       {hit.snippet}
                     </Text>
                   </Pressable>
-                ))}
-              </ScrollView>
+                )}
+              />
             </View>
           </View>
         </View>
@@ -1965,13 +2345,56 @@ const styles = StyleSheet.create({
     textAlignVertical: "top",
     padding: 0,
   },
+  quickBar: {
+    paddingVertical: 6,
+    borderTopWidth: 1,
+  },
+  quickBarContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    gap: 6,
+  },
+  quickChip: {
+    minWidth: 36,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 7,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   statusBar: {
-    height: 32,
+    minHeight: 34,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
     borderTopWidth: 1,
+  },
+  statusGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  stepperGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  stepperBtn: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 5,
+    borderWidth: 1,
+  },
+  drawerFilterRow: {
+    flexDirection: "row",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
   },
   drawerBackdrop: {
     flex: 1,
