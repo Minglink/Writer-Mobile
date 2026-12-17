@@ -68,6 +68,12 @@ import type {
   WebDavSyncConfig,
   WritersRoomRoleId,
 } from "../core/types";
+import type {
+  MobilePublishAssistantState,
+  MobilePublishLedgerEntry,
+  MobilePublishPlatform,
+} from "../core/publish-assistant";
+import { validateMobilePortalUrl } from "../core/publish-assistant";
 import {
   bindSyncSpace,
   createRemoteSyncSpace,
@@ -196,6 +202,13 @@ interface WriterMobileContextValue {
   testWebDav: () => Promise<SyncSpaceWire[]>;
   createWebDavSpace: (name: string) => Promise<SyncSpaceWire>;
   syncNow: () => Promise<void>;
+  publishAssistantState: MobilePublishAssistantState;
+  savePublishCustomPlatform: (platform: MobilePublishPlatform) => void;
+  deletePublishCustomPlatform: (platformId: string) => void;
+  markPublishLedgerEntry: (
+    entry: Omit<MobilePublishLedgerEntry, "id" | "publishedAt">
+  ) => void;
+  clearPublishLedgerEntry: (entryId: string) => void;
   toast: ToastMessage | null;
   notify: (
     text: string,
@@ -1525,6 +1538,112 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
     notify(`同步完成：${result.logEntry.summary}`, "success");
   }, [mutateState, notify]);
 
+  const publishAssistantState = useMemo<MobilePublishAssistantState>(
+    () =>
+      state.publishAssistant ?? {
+        customPlatforms: [],
+        ledgerEntries: [],
+      },
+    [state.publishAssistant]
+  );
+
+  const savePublishCustomPlatform = useCallback(
+    (platform: MobilePublishPlatform) => {
+      validateMobilePortalUrl(platform.portalUrl);
+      const normalized: MobilePublishPlatform = { ...platform, builtin: false };
+      mutateState((prev) => {
+        const cur = prev.publishAssistant ?? {
+          customPlatforms: [],
+          ledgerEntries: [],
+        };
+        const rest = cur.customPlatforms.filter((p) => p.id !== normalized.id);
+        return {
+          ...prev,
+          publishAssistant: {
+            ...cur,
+            customPlatforms: [...rest, normalized],
+          },
+        };
+      });
+      notify(`已保存自定义站点「${normalized.name}」`, "success");
+    },
+    [mutateState, notify]
+  );
+
+  const deletePublishCustomPlatform = useCallback(
+    (platformId: string) => {
+      mutateState((prev) => {
+        const cur = prev.publishAssistant ?? {
+          customPlatforms: [],
+          ledgerEntries: [],
+        };
+        return {
+          ...prev,
+          publishAssistant: {
+            ...cur,
+            customPlatforms: cur.customPlatforms.filter(
+              (p) => p.id !== platformId
+            ),
+          },
+        };
+      });
+      notify("已删除自定义站点规则", "success");
+    },
+    [mutateState, notify]
+  );
+
+  const markPublishLedgerEntry = useCallback(
+    (entry: Omit<MobilePublishLedgerEntry, "id" | "publishedAt">) => {
+      const full: MobilePublishLedgerEntry = {
+        ...entry,
+        id: createStableId("mpub"),
+        publishedAt: new Date().toISOString(),
+      };
+      mutateState((prev) => {
+        const cur = prev.publishAssistant ?? {
+          customPlatforms: [],
+          ledgerEntries: [],
+        };
+        const rest = cur.ledgerEntries.filter(
+          (item) =>
+            !(
+              item.platformId === full.platformId &&
+              item.bookId === full.bookId &&
+              item.chapterId === full.chapterId
+            )
+        );
+        return {
+          ...prev,
+          publishAssistant: {
+            ...cur,
+            ledgerEntries: [full, ...rest],
+          },
+        };
+      });
+      notify(`已登记「${full.chapterTitle}」至发布台账`, "success");
+    },
+    [mutateState, notify]
+  );
+
+  const clearPublishLedgerEntry = useCallback(
+    (entryId: string) => {
+      mutateState((prev) => {
+        const cur = prev.publishAssistant ?? {
+          customPlatforms: [],
+          ledgerEntries: [],
+        };
+        return {
+          ...prev,
+          publishAssistant: {
+            ...cur,
+            ledgerEntries: cur.ledgerEntries.filter((e) => e.id !== entryId),
+          },
+        };
+      });
+    },
+    [mutateState]
+  );
+
   const contextValue = useMemo<WriterMobileContextValue>(
     () => ({
       ready,
@@ -1587,6 +1706,11 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       testWebDav,
       createWebDavSpace,
       syncNow,
+      publishAssistantState,
+      savePublishCustomPlatform,
+      deletePublishCustomPlatform,
+      markPublishLedgerEntry,
+      clearPublishLedgerEntry,
       toast,
       notify,
     }),
@@ -1650,6 +1774,11 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       testWebDav,
       createWebDavSpace,
       syncNow,
+      publishAssistantState,
+      savePublishCustomPlatform,
+      deletePublishCustomPlatform,
+      markPublishLedgerEntry,
+      clearPublishLedgerEntry,
       toast,
       notify,
     ]

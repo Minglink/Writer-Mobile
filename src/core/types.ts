@@ -1,4 +1,5 @@
 import type { AppearanceSettings } from "./theme";
+import type { MobilePublishAssistantState } from "./publish-assistant";
 
 export type BookSpaceType = "long" | "short" | "script" | "academic" | "mystery";
 
@@ -28,7 +29,8 @@ export type StudioToolId =
   | "imitation"
   | "theater"
   | "decompose"
-  | "identity";
+  | "identity"
+  | "publish";
 
 export interface AssociatedFileTab {
   key: string;
@@ -262,4 +264,5 @@ export interface PersistedAppState {
   conversationsByBookId: Record<string, ConversationMessage[]>;
   versionsByBookId: Record<string, DocumentVersionSnapshot[]>;
   sync: SyncStateSnapshot;
+  publishAssistant?: MobilePublishAssistantState;
 }

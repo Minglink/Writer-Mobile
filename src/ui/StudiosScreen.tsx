@@ -16,6 +16,7 @@ import {
 } from "../core/studios-and-audit";
 import type { StudioToolId } from "../core/types";
 import { useWriterMobile } from "../state/WriterMobileContext";
+import { PublishAssistantPanel } from "./PublishAssistantPanel";
 
 const STUDIO_TABS: ReadonlyArray<{
   id: StudioToolId;
@@ -27,6 +28,7 @@ const STUDIO_TABS: ReadonlyArray<{
   { id: "theater", label: "人物剧场", subtitle: "多角色盲演对戏" },
   { id: "decompose", label: "拆书炼技", subtitle: "拆书 & 改稿复盘" },
   { id: "identity", label: "书名简介", subtitle: "黄金三段定位" },
+  { id: "publish", label: "平台发布", subtitle: "番茄/起点/自定义站" },
 ];
 
 export const StudiosScreen: React.FC = () => {
@@ -1182,6 +1184,9 @@ export const StudiosScreen: React.FC = () => {
             ))}
           </>
         )}
+
+        {/* 6. Platform Publish Assistant */}
+        {tool === "publish" && <PublishAssistantPanel />}
       </ScrollView>
     </View>
   );
