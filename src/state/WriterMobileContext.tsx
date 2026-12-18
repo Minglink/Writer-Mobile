@@ -73,6 +73,14 @@ import type {
   MobilePublishLedgerEntry,
   MobilePublishPlatform,
 } from "../core/publish-assistant";
+import {
+  buildSubscriptionModelsFromAccounts,
+  isSubscriptionModelId,
+  refreshSubscriptionSecretIfNeeded,
+  subscriptionAccountSecretKey,
+  type SubscriptionAccountRecord,
+  type SubscriptionAccountSecret,
+} from "../core/subscriptions";
 import { validateMobilePortalUrl } from "../core/publish-assistant";
 import {
   bindSyncSpace,
@@ -209,6 +217,14 @@ interface WriterMobileContextValue {
     entry: Omit<MobilePublishLedgerEntry, "id" | "publishedAt">
   ) => void;
   clearPublishLedgerEntry: (entryId: string) => void;
+  subscriptionAccounts: SubscriptionAccountRecord[];
+  saveSubscriptionAccount: (
+    account: SubscriptionAccountRecord,
+    secret: SubscriptionAccountSecret
+  ) => Promise<void>;
+  removeSubscriptionAccount: (accountId: string) => Promise<void>;
+  toggleSubscriptionAccount: (accountId: string) => void;
+  setPrimarySubscriptionAccount: (accountId: string) => void;
   toast: ToastMessage | null;
   notify: (
     text: string,
@@ -1008,20 +1024,86 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
     }));
   }, [mutateState]);
 
+  const resolveModelCredentials = useCallback(
+    async (
+      model: CustomModelConfig
+    ): Promise<{
+      model: CustomModelConfig;
+      apiKey: string;
+      extraHeaders?: Record<string, string>;
+    } | null> => {
+      if (model.subscriptionAccountId) {
+        const accounts = latest.current.subscriptionAccounts ?? [];
+        const account = accounts.find(
+          (a) => a.id === model.subscriptionAccountId
+        );
+        if (!account || !account.enabled) return null;
+        const rawSecret = await readSecretSecurely(
+          subscriptionAccountSecretKey(account.id)
+        );
+        if (!rawSecret) return null;
+        let secret = JSON.parse(rawSecret) as SubscriptionAccountSecret;
+        const refreshed = await refreshSubscriptionSecretIfNeeded(
+          account,
+          secret
+        );
+        if (refreshed !== secret) {
+          secret = refreshed;
+          await saveSecretSecurely(
+            subscriptionAccountSecretKey(account.id),
+            JSON.stringify(secret)
+          );
+        }
+        const effectiveToken =
+          account.provider === "github-copilot"
+            ? secret.copilotToken || secret.accessToken
+            : secret.accessToken;
+        const effectiveModel =
+          account.provider === "github-copilot" && secret.copilotBaseUrl
+            ? { ...model, baseUrl: secret.copilotBaseUrl }
+            : model;
+        const extraHeaders: Record<string, string> = {};
+        if (
+          account.provider === "openai-codex" &&
+          (secret.extra?.chatgptAccountId || account.extra?.chatgptAccountId)
+        ) {
+          extraHeaders["chatgpt-account-id"] =
+            secret.extra?.chatgptAccountId ||
+            account.extra?.chatgptAccountId ||
+            "";
+        }
+        return {
+          model: effectiveModel,
+          apiKey: effectiveToken,
+          ...(Object.keys(extraHeaders).length > 0 ? { extraHeaders } : {}),
+        };
+      }
+      const apiKey = await readSecretSecurely(modelSecretKey(model.id));
+      if (!apiKey) return null;
+      return { model, apiKey };
+    },
+    []
+  );
+
   const testModel = useCallback(
     async (id: string) => {
       const target = resolveAccount(latest.current, id);
       if (!target) return;
-      const apiKey = await readSecretSecurely(modelSecretKey(id));
-      if (!apiKey) {
-        notify("未读取到 API Key，请重新填写并保存", "warning");
+      const creds = await resolveModelCredentials(target);
+      if (!creds) {
+        notify("未读取到有效凭证，请重新登录或填写 API Key", "warning");
         return;
       }
       if (resolveAccount(latest.current, id) !== target) return;
-      const reply = await testCustomModelConnection(target, apiKey);
+      const reply = await testCustomModelConnection(
+        creds.model,
+        creds.apiKey,
+        undefined,
+        creds.extraHeaders
+      );
       notify(`连通性校验通过：${reply}`, "success");
     },
-    [notify]
+    [notify, resolveModelCredentials]
   );
 
   const askActiveModelRaw = useCallback(
@@ -1032,11 +1114,12 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
     ): Promise<string | null> => {
       const chosenModel = resolveAccount(latest.current);
       if (!chosenModel) return null;
-      const apiKey = await readSecretSecurely(modelSecretKey(chosenModel.id));
-      if (!apiKey || resolveAccount(latest.current) !== chosenModel) return null;
+      const creds = await resolveModelCredentials(chosenModel);
+      if (!creds || resolveAccount(latest.current) !== chosenModel) return null;
       const result = await callCustomModelText({
-        model: chosenModel,
-        apiKey,
+        model: creds.model,
+        apiKey: creds.apiKey,
+        ...(creds.extraHeaders ? { extraHeaders: creds.extraHeaders } : {}),
         systemPrompt,
         userPrompt,
         signal: options?.signal,
@@ -1044,7 +1127,7 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       recordUsage(chosenModel.id);
       return result;
     },
-    [recordUsage]
+    [recordUsage, resolveModelCredentials]
   );
 
   const sendCoWritePrompt = useCallback(
@@ -1061,12 +1144,21 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       const chosenModel = resolveAccount(latest.current, params.modelId);
 
       if (!chosenModel) {
-        notify("请在「设置 → 模型账号」启用并选择写作账号", "warning");
+        notify("请在「设置 → 模型账号」登录订阅账号或启用写作模型", "warning");
         return;
       }
-      const apiKey = await readSecretSecurely(modelSecretKey(chosenModel.id));
-      if (!apiKey) {
-        notify(`模型「${chosenModel.label}」缺少 API Key`, "warning");
+      let creds: Awaited<ReturnType<typeof resolveModelCredentials>>;
+      try {
+        creds = await resolveModelCredentials(chosenModel);
+      } catch (err) {
+        notify(
+          err instanceof Error ? err.message : "订阅令牌刷新失败，请重新登录",
+          "danger"
+        );
+        return;
+      }
+      if (!creds) {
+        notify(`模型「${chosenModel.label}」缺少有效凭证，请前往设置检查`, "warning");
         return;
       }
 
@@ -1118,8 +1210,9 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
           targetTitle: targetTitleSnapshot,
           mountedSkills,
           mountedMaterials,
-          model: chosenModel,
-          apiKey,
+          model: creds.model,
+          apiKey: creds.apiKey,
+          ...(creds.extraHeaders ? { extraHeaders: creds.extraHeaders } : {}),
           signal: params.signal,
         });
 
@@ -1644,6 +1737,110 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateState]
   );
 
+  const subscriptionAccounts = useMemo(
+    () => state.subscriptionAccounts ?? [],
+    [state.subscriptionAccounts]
+  );
+
+  const syncSubscriptionModelsIntoState = useCallback(
+    (
+      prev: PersistedAppState,
+      nextAccounts: SubscriptionAccountRecord[],
+      preferFirstNewModel = false
+    ): PersistedAppState => {
+      const customModels = prev.models.filter(
+        (m) => !isSubscriptionModelId(m.id)
+      );
+      const subModels = buildSubscriptionModelsFromAccounts(nextAccounts);
+      const mergedModels = [...subModels, ...customModels];
+      const stillValidDefault =
+        prev.defaultModelId &&
+        mergedModels.some((m) => m.id === prev.defaultModelId);
+      const nextDefault =
+        preferFirstNewModel && subModels[0]
+          ? subModels[0].id
+          : stillValidDefault
+            ? prev.defaultModelId
+            : mergedModels[0]?.id ?? null;
+      return {
+        ...prev,
+        subscriptionAccounts: nextAccounts,
+        models: mergedModels,
+        defaultModelId: nextDefault,
+      };
+    },
+    []
+  );
+
+  const saveSubscriptionAccount = useCallback(
+    async (
+      account: SubscriptionAccountRecord,
+      secret: SubscriptionAccountSecret
+    ) => {
+      await saveSecretSecurely(
+        subscriptionAccountSecretKey(account.id),
+        JSON.stringify(secret)
+      );
+      mutateState((prev) => {
+        const cur = prev.subscriptionAccounts ?? [];
+        const updated = cur.map((a) =>
+          a.provider === account.provider ? { ...a, isPrimary: false } : a
+        );
+        const nextAccounts = [
+          { ...account, isPrimary: true, enabled: true },
+          ...updated.filter((a) => a.id !== account.id),
+        ];
+        return syncSubscriptionModelsIntoState(prev, nextAccounts, true);
+      });
+      notify(`已登录订阅账号「${account.displayName}」，模型已自动挂载`, "success");
+    },
+    [mutateState, notify, syncSubscriptionModelsIntoState]
+  );
+
+  const removeSubscriptionAccount = useCallback(
+    async (accountId: string) => {
+      await deleteSecretSecurely(subscriptionAccountSecretKey(accountId));
+      mutateState((prev) => {
+        const nextAccounts = (prev.subscriptionAccounts ?? []).filter(
+          (a) => a.id !== accountId
+        );
+        return syncSubscriptionModelsIntoState(prev, nextAccounts);
+      });
+      notify("已移除订阅账号", "info");
+    },
+    [mutateState, notify, syncSubscriptionModelsIntoState]
+  );
+
+  const toggleSubscriptionAccount = useCallback(
+    (accountId: string) => {
+      mutateState((prev) => {
+        const nextAccounts = (prev.subscriptionAccounts ?? []).map((a) =>
+          a.id === accountId ? { ...a, enabled: !a.enabled } : a
+        );
+        return syncSubscriptionModelsIntoState(prev, nextAccounts);
+      });
+    },
+    [mutateState, syncSubscriptionModelsIntoState]
+  );
+
+  const setPrimarySubscriptionAccount = useCallback(
+    (accountId: string) => {
+      mutateState((prev) => {
+        const cur = prev.subscriptionAccounts ?? [];
+        const target = cur.find((a) => a.id === accountId);
+        if (!target) return prev;
+        const nextAccounts = cur.map((a) =>
+          a.provider === target.provider
+            ? { ...a, isPrimary: a.id === accountId }
+            : a
+        );
+        return syncSubscriptionModelsIntoState(prev, nextAccounts);
+      });
+      notify("已切换主订阅账号", "success");
+    },
+    [mutateState, notify, syncSubscriptionModelsIntoState]
+  );
+
   const contextValue = useMemo<WriterMobileContextValue>(
     () => ({
       ready,
@@ -1711,6 +1908,11 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       deletePublishCustomPlatform,
       markPublishLedgerEntry,
       clearPublishLedgerEntry,
+      subscriptionAccounts,
+      saveSubscriptionAccount,
+      removeSubscriptionAccount,
+      toggleSubscriptionAccount,
+      setPrimarySubscriptionAccount,
       toast,
       notify,
     }),
@@ -1779,6 +1981,11 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       deletePublishCustomPlatform,
       markPublishLedgerEntry,
       clearPublishLedgerEntry,
+      subscriptionAccounts,
+      saveSubscriptionAccount,
+      removeSubscriptionAccount,
+      toggleSubscriptionAccount,
+      setPrimarySubscriptionAccount,
       toast,
       notify,
     ]

@@ -1,5 +1,9 @@
 import type { AppearanceSettings } from "./theme";
 import type { MobilePublishAssistantState } from "./publish-assistant";
+import type {
+  SubscriptionAccountRecord,
+  SubscriptionProviderId,
+} from "./subscriptions";
 
 export type BookSpaceType = "long" | "short" | "script" | "academic" | "mystery";
 
@@ -99,8 +103,12 @@ export interface SkillItem {
 export type ModelApiKind =
   | "openai-completions"
   | "openai-responses"
+  | "openai-codex-responses"
   | "anthropic-messages"
-  | "google-generative-ai";
+  | "anthropic-oauth"
+  | "google-generative-ai"
+  | "google-cloud-code-assist"
+  | "github-copilot";
 
 export type AccountStatus = "active" | "disabled" | "trashed";
 
@@ -118,6 +126,8 @@ export interface CustomModelConfig {
   temperature: number;
   maxTokens: number;
   hasApiKey: boolean;
+  subscriptionProvider?: SubscriptionProviderId;
+  subscriptionAccountId?: string;
   updatedAt: string;
 }
 
@@ -265,4 +275,5 @@ export interface PersistedAppState {
   versionsByBookId: Record<string, DocumentVersionSnapshot[]>;
   sync: SyncStateSnapshot;
   publishAssistant?: MobilePublishAssistantState;
+  subscriptionAccounts?: SubscriptionAccountRecord[];
 }

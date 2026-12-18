@@ -7,6 +7,7 @@ import {
   THEME_PRESETS,
 } from "../core/theme";
 import { ModelAccounts } from "./ModelAccounts";
+import { SubscriptionAccountsPanel } from "./SubscriptionAccountsPanel";
 import { useWriterMobile } from "../state/WriterMobileContext";
 
 export const SettingsScreen: React.FC<{
@@ -17,7 +18,9 @@ export const SettingsScreen: React.FC<{
   const s = tokens.uiScale;
   const app = state.appearance;
 
-  const [accounts, setAccounts] = useState(true);
+  const [section, setSection] = useState<
+    "subscriptions" | "accounts" | "appearance"
+  >("subscriptions");
 
   return (
     <View style={[styles.root, { backgroundColor: tokens.surfaceMain }]}>
@@ -50,14 +53,20 @@ export const SettingsScreen: React.FC<{
             { marginTop: 12, backgroundColor: tokens.surfaceMuted },
           ]}
         >
-          {["模型账号", "护眼外观"].map((label, index) => {
-            const selected = accounts === (index === 0);
+          {(
+            [
+              { id: "subscriptions", label: "订阅直登" },
+              { id: "accounts", label: "API 账号" },
+              { id: "appearance", label: "护眼外观" },
+            ] as const
+          ).map((item) => {
+            const selected = section === item.id;
             return (
               <Pressable
-                key={label}
+                key={item.id}
                 accessibilityRole="tab"
                 accessibilityState={{ selected }}
-                onPress={() => setAccounts(index === 0)}
+                onPress={() => setSection(item.id)}
                 style={[
                   styles.segBtn,
                   {
@@ -77,7 +86,7 @@ export const SettingsScreen: React.FC<{
                     fontWeight: "600",
                   }}
                 >
-                  {label}
+                  {item.label}
                 </Text>
               </Pressable>
             );
@@ -86,11 +95,13 @@ export const SettingsScreen: React.FC<{
       </View>
 
       <ScrollView
-        key={accounts ? "accounts" : "appearance"}
+        key={section}
         contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 36 }}
         keyboardShouldPersistTaps="handled"
       >
-        {accounts ? (
+        {section === "subscriptions" ? (
+          <SubscriptionAccountsPanel />
+        ) : section === "accounts" ? (
           <ModelAccounts />
         ) : (
           <View

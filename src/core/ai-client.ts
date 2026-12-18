@@ -294,13 +294,14 @@ function createScopedAbortController(
 export async function callCustomModelText(params: {
   model: CustomModelConfig;
   apiKey: string;
+  extraHeaders?: Record<string, string>;
   systemPrompt: string;
   userPrompt: string;
   fetcher?: typeof fetch;
   signal?: AbortSignal;
   timeoutMs?: number;
 }): Promise<string> {
-  const { model, apiKey, systemPrompt, userPrompt } = params;
+  const { model, apiKey, extraHeaders, systemPrompt, userPrompt } = params;
   const doFetch = params.fetcher ?? fetch;
 
   if (!apiKey.trim()) {
@@ -313,20 +314,30 @@ export async function callCustomModelText(params: {
       throw new Error("已停止生成");
     }
 
-    if (model.api === "anthropic-messages") {
+    if (model.api === "anthropic-messages" || model.api === "anthropic-oauth") {
       const base = normalizeEndpoint(model.baseUrl, "https://api.anthropic.com");
       const url = base.endsWith("/v1/messages")
         ? base
         : base.endsWith("/v1")
           ? `${base}/messages`
           : `${base}/v1/messages`;
+      const authHeaders: Record<string, string> =
+        model.api === "anthropic-oauth"
+          ? {
+              Authorization: `Bearer ${apiKey.trim()}`,
+              "anthropic-beta": "oauth-2025-04-20",
+            }
+          : {
+              "x-api-key": apiKey.trim(),
+            };
       const res = await doFetch(url, {
         method: "POST",
         signal: scoped.signal,
         headers: {
           "Content-Type": "application/json",
-          "x-api-key": apiKey.trim(),
           "anthropic-version": "2023-06-01",
+          ...authHeaders,
+          ...extraHeaders,
         },
         body: JSON.stringify({
           model: model.modelId.trim(),
@@ -348,6 +359,166 @@ export async function callCustomModelText(params: {
             .map((b: any) => String(b.text ?? ""))
         : [];
       return textBlocks.join("").trim();
+    }
+
+    if (model.api === "google-cloud-code-assist") {
+      const endpoints = [
+        normalizeEndpoint(
+          model.baseUrl,
+          "https://daily-cloudcode-pa.googleapis.com"
+        ),
+        "https://cloudcode-pa.googleapis.com",
+      ];
+      let lastErr: Error | null = null;
+      for (const ep of Array.from(new Set(endpoints))) {
+        const res = await doFetch(`${ep}/v1internal:generateContent`, {
+          method: "POST",
+          signal: scoped.signal,
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey.trim()}`,
+            "User-Agent": "google-cloud-sdk vscode_cloudshelleditor/0.1",
+            ...extraHeaders,
+          },
+          body: JSON.stringify({
+            model: model.modelId.trim(),
+            request: {
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+              generationConfig: {
+                temperature: model.temperature,
+                maxOutputTokens: model.maxTokens || 4096,
+              },
+            },
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as Record<string, any>;
+        if (!res.ok) {
+          lastErr = new Error(
+            json?.error?.message || `Google 订阅接口返回错误（HTTP ${res.status}）`
+          );
+          if (res.status === 401 || res.status === 403) break;
+          continue;
+        }
+        const payload = json.response ?? json;
+        const parts = payload?.candidates?.[0]?.content?.parts ?? [];
+        const text = parts.map((p: any) => String(p?.text ?? "")).join("").trim();
+        if (text) return text;
+      }
+      throw lastErr ?? new Error("Google 订阅接口未返回有效文本内容。");
+    }
+
+    if (model.api === "openai-codex-responses") {
+      const base = normalizeEndpoint(
+        model.baseUrl,
+        "https://chatgpt.com/backend-api"
+      );
+      const url = base.endsWith("/codex/responses")
+        ? base
+        : `${base}/codex/responses`;
+      const res = await doFetch(url, {
+        method: "POST",
+        signal: scoped.signal,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream, application/json",
+          Authorization: `Bearer ${apiKey.trim()}`,
+          "OpenAI-Beta": "responses=experimental",
+          originator: "codex_cli_rs",
+          ...extraHeaders,
+        },
+        body: JSON.stringify({
+          model: model.modelId.trim(),
+          instructions: systemPrompt,
+          input: [
+            {
+              role: "user",
+              content: [{ type: "input_text", text: userPrompt }],
+            },
+          ],
+          store: false,
+          stream: true,
+        }),
+      });
+      const rawText = await res.text();
+      if (!res.ok) {
+        let msg = `ChatGPT / Codex 订阅接口返回错误（HTTP ${res.status}）`;
+        try {
+          const j = JSON.parse(rawText);
+          if (j?.error?.message) msg = j.error.message;
+        } catch {
+          // Keep HTTP message.
+        }
+        throw new Error(msg);
+      }
+      const deltas: string[] = [];
+      for (const line of rawText.split(/\r?\n/)) {
+        if (!line.startsWith("data:")) continue;
+        const dataStr = line.slice(5).trim();
+        if (!dataStr || dataStr === "[DONE]") continue;
+        try {
+          const evt = JSON.parse(dataStr) as Record<string, any>;
+          if (
+            evt.type === "response.output_text.delta" &&
+            typeof evt.delta === "string"
+          ) {
+            deltas.push(evt.delta);
+          } else if (typeof evt.output_text === "string" && deltas.length === 0) {
+            deltas.push(evt.output_text);
+          }
+        } catch {
+          // Skip non-JSON SSE lines.
+        }
+      }
+      if (deltas.length > 0) return deltas.join("").trim();
+      try {
+        const j = JSON.parse(rawText) as Record<string, any>;
+        if (typeof j.output_text === "string") return j.output_text.trim();
+      } catch {
+        // Ignore.
+      }
+      throw new Error("ChatGPT / Codex 订阅未返回有效文本内容。");
+    }
+
+    if (model.api === "github-copilot") {
+      const base = normalizeEndpoint(
+        model.baseUrl,
+        "https://api.individual.githubcopilot.com"
+      );
+      const url = base.endsWith("/chat/completions")
+        ? base
+        : `${base}/chat/completions`;
+      const res = await doFetch(url, {
+        method: "POST",
+        signal: scoped.signal,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey.trim()}`,
+          "User-Agent": "GitHubCopilotChat/0.35.0",
+          "Editor-Version": "vscode/1.107.0",
+          "Editor-Plugin-Version": "copilot-chat/0.35.0",
+          "Copilot-Integration-Id": "vscode-chat",
+          ...extraHeaders,
+        },
+        body: JSON.stringify({
+          model: model.modelId.trim(),
+          temperature: model.temperature,
+          max_tokens: model.maxTokens || 4096,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as Record<string, any>;
+      if (!res.ok) {
+        throw new Error(
+          json?.error?.message || `GitHub Copilot 接口返回错误（HTTP ${res.status}）`
+        );
+      }
+      const content = json?.choices?.[0]?.message?.content;
+      if (typeof content === "string") return content.trim();
+      throw new Error("GitHub Copilot 未返回有效文本内容。");
     }
 
     if (model.api === "google-generative-ai") {
@@ -465,11 +636,13 @@ export async function callCustomModelText(params: {
 export async function testCustomModelConnection(
   model: CustomModelConfig,
   apiKey: string,
-  fetcher?: typeof fetch
+  fetcher?: typeof fetch,
+  extraHeaders?: Record<string, string>
 ): Promise<string> {
   const reply = await callCustomModelText({
     model: { ...model, maxTokens: 64 },
     apiKey,
+    ...(extraHeaders ? { extraHeaders } : {}),
     systemPrompt: "You are a connectivity check endpoint.",
     userPrompt: "请仅回复“连接正常”四个字。",
     fetcher,
@@ -521,6 +694,7 @@ export async function executeCoWriteTurn(params: {
   mountedMaterials: MaterialItem[];
   model: CustomModelConfig;
   apiKey: string;
+  extraHeaders?: Record<string, string>;
   fetcher?: typeof fetch;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -554,6 +728,7 @@ export async function executeCoWriteTurn(params: {
   const rawOutput = await callCustomModelText({
     model: params.model,
     apiKey: params.apiKey,
+    ...(params.extraHeaders ? { extraHeaders: params.extraHeaders } : {}),
     systemPrompt: buildSystemPrompt(params.mode, agentRole),
     userPrompt,
     fetcher: params.fetcher,

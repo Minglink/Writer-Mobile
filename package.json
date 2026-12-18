@@ -1,6 +1,6 @@
 {
   "name": "writer-mobile",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "main": "index.ts",
   "dependencies": {
     "expo": "~58.1.1",
