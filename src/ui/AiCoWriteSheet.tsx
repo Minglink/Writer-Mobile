@@ -49,6 +49,7 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
   const [instruction, setInstruction] = useState("");
   const [mountedSkillIds, setMountedSkillIds] = useState<string[]>([]);
   const [mountedMaterialIds, setMountedMaterialIds] = useState<string[]>([]);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [showSkillPicker, setShowSkillPicker] = useState(false);
   const [showMaterialPicker, setShowMaterialPicker] = useState(false);
   const [selectedModelId, setSelectedModelId] = useState<string | undefined>(
@@ -110,6 +111,7 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
         instruction: text,
         mountedSkillIds,
         mountedMaterialIds,
+        webSearchEnabled,
         modelId: activeModel?.id,
         signal: controller.signal,
       });
@@ -755,6 +757,41 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
                     {msg.content}
                   </Text>
 
+                  {(msg.webSearchSources?.length ?? 0) > 0 && (
+                    <View
+                      style={{
+                        marginTop: 8,
+                        paddingTop: 6,
+                        borderTopWidth: 1,
+                        borderTopColor: tokens.themeLineSoft,
+                        gap: 3,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: Math.round(10.5 * s),
+                          fontWeight: "600",
+                          color: tokens.textTertiary,
+                        }}
+                      >
+                        🌐 本轮免费联网参考（{msg.webSearchSources!.length} 条）：
+                      </Text>
+                      {msg.webSearchSources!.slice(0, 3).map((src, i) => (
+                        <Text
+                          key={`${src.url}-${i}`}
+                          numberOfLines={1}
+                          style={{
+                            fontSize: Math.round(10.5 * s),
+                            color: tokens.textSecondary,
+                          }}
+                        >
+                          · {src.title}
+                          {src.siteName ? ` (${src.siteName})` : ""}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+
                   {msg.proposal && renderProposalCard(msg.id, msg.proposal)}
                 </View>
               );
@@ -944,6 +981,33 @@ export const AiCoWriteSheet: React.FC<AiCoWriteSheetProps> = ({
                   }}
                 >
                   @ 素材 ({mountedMaterialIds.length})
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setWebSearchEnabled((v) => !v)}
+                style={[
+                  styles.toolChip,
+                  {
+                    backgroundColor: webSearchEnabled
+                      ? tokens.accentSoft
+                      : tokens.surfaceMuted,
+                    borderColor: webSearchEnabled
+                      ? tokens.accent
+                      : tokens.themeLineSoft,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: Math.round(11.5 * s),
+                    fontWeight: webSearchEnabled ? "600" : "400",
+                    color: webSearchEnabled
+                      ? tokens.accent
+                      : tokens.textSecondary,
+                  }}
+                >
+                  {webSearchEnabled ? "🌐 联网已开" : "🌐 联网搜索"}
                 </Text>
               </Pressable>
 

@@ -18,6 +18,10 @@ import {
   testCustomModelConnection,
 } from "../core/ai-client";
 import {
+  formatWebSearchContext,
+  searchOfficialWeb,
+} from "../core/cloud-market";
+import {
   appendAcademicReferenceCard,
   appendBookUnit,
   appendLongCharacterCard,
@@ -193,6 +197,7 @@ interface WriterMobileContextValue {
     instruction: string;
     mountedSkillIds: string[];
     mountedMaterialIds: string[];
+    webSearchEnabled?: boolean;
     modelId?: string;
     signal?: AbortSignal;
   }) => Promise<void>;
@@ -1137,6 +1142,7 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       instruction: string;
       mountedSkillIds: string[];
       mountedMaterialIds: string[];
+      webSearchEnabled?: boolean;
       modelId?: string;
       signal?: AbortSignal;
     }) => {
@@ -1201,6 +1207,30 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
       }));
 
       try {
+        let webSearchContext: string | undefined;
+        let webSearchSources:
+          | Array<{ title: string; url: string; siteName?: string }>
+          | undefined;
+        if (params.webSearchEnabled) {
+          try {
+            const hits = await searchOfficialWeb({
+              query: params.instruction,
+              count: 5,
+              signal: params.signal,
+            });
+            if (hits.length > 0) {
+              webSearchContext = formatWebSearchContext(params.instruction, hits);
+              webSearchSources = hits.map((h) => ({
+                title: h.title,
+                url: h.url,
+                ...(h.siteName ? { siteName: h.siteName } : {}),
+              }));
+            }
+          } catch {
+            notify("联网搜索暂时超时，已自动回退为离线直答", "warning");
+          }
+        }
+
         const result = await executeCoWriteTurn({
           mode: params.mode,
           agentRole: params.agentRole,
@@ -1210,6 +1240,7 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
           targetTitle: targetTitleSnapshot,
           mountedSkills,
           mountedMaterials,
+          ...(webSearchContext ? { webSearchContext } : {}),
           model: creds.model,
           apiKey: creds.apiKey,
           ...(creds.extraHeaders ? { extraHeaders: creds.extraHeaders } : {}),
@@ -1223,6 +1254,7 @@ export const WriterMobileProvider: React.FC<{ children: React.ReactNode }> = ({
           mode: params.mode,
           agentRole: params.agentRole ?? "coordinator",
           content: result.replyText,
+          ...(webSearchSources ? { webSearchSources } : {}),
           proposal: result.proposal,
           modelLabel: chosenModel.label,
           createdAt: new Date().toISOString(),

@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -7,8 +8,23 @@ import {
   TextInput,
   View,
 } from "react-native";
+import {
+  buildLocalSkillFromMarketExpert,
+  getMarketSkillDetail,
+  listMarketFreeSkills,
+  type MarketExpertSummary,
+} from "../core/cloud-market";
 import type { MaterialCategory, SkillCategory } from "../core/types";
 import { useWriterMobile } from "../state/WriterMobileContext";
+
+const MARKET_WORKSPACES: ReadonlyArray<[string, string]> = [
+  ["all", "全部"],
+  ["long-male", "男频长篇"],
+  ["long-female", "女频长篇"],
+  ["short-viral", "爆款短篇"],
+  ["script", "短剧剧本"],
+  ["general", "通用精修"],
+];
 
 const MATERIAL_CATEGORIES: ReadonlyArray<[MaterialCategory, string]> = [
   ["character", "人设切片"],
@@ -37,8 +53,63 @@ export const LibraryScreen: React.FC = () => {
   } = useWriterMobile();
   const s = tokens.uiScale;
 
-  const [subTab, setSubTab] = useState<"materials" | "skills">("materials");
+  const [subTab, setSubTab] = useState<"materials" | "skills" | "market">(
+    "materials"
+  );
   const [creating, setCreating] = useState(false);
+
+  // Free Expert Market state (https://aisup.lat)
+  const [marketQuery, setMarketQuery] = useState("");
+  const [marketWorkspace, setMarketWorkspace] = useState("all");
+  const [marketItems, setMarketItems] = useState<MarketExpertSummary[]>([]);
+  const [marketLoading, setMarketLoading] = useState(false);
+  const [marketError, setMarketError] = useState<string | null>(null);
+  const [installingId, setInstallingId] = useState<string | null>(null);
+
+  const loadMarketSkills = useCallback(
+    async (q = marketQuery, ws = marketWorkspace) => {
+      setMarketLoading(true);
+      setMarketError(null);
+      try {
+        const items = await listMarketFreeSkills({
+          query: q,
+          workspaceType: ws,
+        });
+        setMarketItems(items);
+      } catch (err) {
+        setMarketError(
+          err instanceof Error ? err.message : "无法连接免费技能市场，请点击重试"
+        );
+      } finally {
+        setMarketLoading(false);
+      }
+    },
+    [marketQuery, marketWorkspace]
+  );
+
+  useEffect(() => {
+    if (subTab === "market" && marketItems.length === 0 && !marketLoading) {
+      void loadMarketSkills();
+    }
+  }, [subTab, marketItems.length, marketLoading, loadMarketSkills]);
+
+  const handleInstallMarketSkill = async (item: MarketExpertSummary) => {
+    if (installingId) return;
+    if (state.skills.some((sk) => sk.title === item.title)) {
+      notify(`「${item.title}」已在技能库中`, "info");
+      return;
+    }
+    setInstallingId(item.id);
+    try {
+      const detail = await getMarketSkillDetail(item.id).catch(() => item);
+      addSkill(buildLocalSkillFromMarketExpert(detail));
+      notify(`已免费收录「${item.title}」到技能库（可同步到电脑端）`, "success");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "收录失败，请重试", "danger");
+    } finally {
+      setInstallingId(null);
+    }
+  };
 
   // Material form
   const [matTitle, setMatTitle] = useState("");
@@ -116,27 +187,29 @@ export const LibraryScreen: React.FC = () => {
             资料库 · 素材与炼技
           </Text>
         </View>
-        <Pressable
-          onPress={() => setCreating((v) => !v)}
-          style={[
-            styles.addBtn,
-            { backgroundColor: tokens.neutralSolid },
-          ]}
-        >
-          <Text
-            style={{
-              fontSize: Math.round(12 * s),
-              fontWeight: "600",
-              color: tokens.neutralSolidContrast,
-            }}
+        {subTab !== "market" && (
+          <Pressable
+            onPress={() => setCreating((v) => !v)}
+            style={[
+              styles.addBtn,
+              { backgroundColor: tokens.neutralSolid },
+            ]}
           >
-            {creating
-              ? "收起表单"
-              : subTab === "materials"
-                ? "+ 新建素材"
-                : "+ 新建技能"}
-          </Text>
-        </Pressable>
+            <Text
+              style={{
+                fontSize: Math.round(12 * s),
+                fontWeight: "600",
+                color: tokens.neutralSolidContrast,
+              }}
+            >
+              {creating
+                ? "收起表单"
+                : subTab === "materials"
+                  ? "+ 新建素材"
+                  : "+ 新建技能"}
+            </Text>
+          </Pressable>
+        )}
       </View>
 
       <ScrollView
@@ -152,8 +225,14 @@ export const LibraryScreen: React.FC = () => {
         >
           {(
             [
-              ["materials", `素材库 (@引用 · ${state.materials.length})`],
-              ["skills", `技能库 (/挂载 · ${state.skills.length})`],
+              ["materials", `素材 (${state.materials.length})`],
+              ["skills", `技能 (${state.skills.length})`],
+              [
+                "market",
+                marketItems.length > 0
+                  ? `免费市场 (${marketItems.length})`
+                  : "免费市场",
+              ],
             ] as const
           ).map(([id, label]) => {
             const active = subTab === id;
@@ -406,7 +485,215 @@ export const LibraryScreen: React.FC = () => {
         )}
 
         {/* Items List */}
-        {subTab === "materials"
+        {subTab === "market" ? (
+          <View style={{ gap: 12 }}>
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: tokens.surfaceRaised,
+                  borderColor: tokens.themeLineSoft,
+                },
+              ]}
+            >
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <TextInput
+                  value={marketQuery}
+                  onChangeText={setMarketQuery}
+                  onSubmitEditing={() =>
+                    void loadMarketSkills(marketQuery, marketWorkspace)
+                  }
+                  placeholder="搜索 120 项免费写作技能（如：短剧 / 去AI味 / 熔炉 / 须弥）"
+                  placeholderTextColor={tokens.textTertiary}
+                  style={[
+                    styles.input,
+                    {
+                      flex: 1,
+                      backgroundColor: tokens.surfaceMuted,
+                      borderColor: tokens.themeLine,
+                      color: tokens.textPrimary,
+                      fontSize: Math.round(12.5 * s),
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={() =>
+                    void loadMarketSkills(marketQuery, marketWorkspace)
+                  }
+                  style={[
+                    styles.addBtn,
+                    {
+                      backgroundColor: tokens.neutralSolid,
+                      justifyContent: "center",
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: Math.round(12 * s),
+                      fontWeight: "600",
+                      color: tokens.neutralSolidContrast,
+                    }}
+                  >
+                    搜索
+                  </Text>
+                </Pressable>
+              </View>
+              <View style={styles.chipWrap}>
+                {MARKET_WORKSPACES.map(([wsId, wsLabel]) => {
+                  const active = marketWorkspace === wsId;
+                  return (
+                    <Pressable
+                      key={wsId}
+                      onPress={() => {
+                        setMarketWorkspace(wsId);
+                        void loadMarketSkills(marketQuery, wsId);
+                      }}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: active
+                            ? tokens.accentSoft
+                            : tokens.surfaceMuted,
+                          borderColor: active
+                            ? tokens.accent
+                            : tokens.themeLineSoft,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: Math.round(11.5 * s),
+                          color: active ? tokens.accent : tokens.textPrimary,
+                          fontWeight: active ? "600" : "400",
+                        }}
+                      >
+                        {wsLabel}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            {marketLoading ? (
+              <View style={{ paddingVertical: 24, alignItems: "center", gap: 8 }}>
+                <ActivityIndicator size="small" color={tokens.accent} />
+                <Text style={{ fontSize: Math.round(12 * s), color: tokens.textTertiary }}>
+                  正在从官网免费市场加载开源写作技能…
+                </Text>
+              </View>
+            ) : marketError ? (
+              <View
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: tokens.surfaceRaised,
+                    borderColor: tokens.danger,
+                  },
+                ]}
+              >
+                <Text style={{ fontSize: Math.round(12.5 * s), color: tokens.dangerText }}>
+                  {marketError}
+                </Text>
+                <Pressable
+                  onPress={() => void loadMarketSkills(marketQuery, marketWorkspace)}
+                  style={[styles.saveBtn, { backgroundColor: tokens.neutralSolid }]}
+                >
+                  <Text
+                    style={{
+                      fontSize: Math.round(12.5 * s),
+                      fontWeight: "600",
+                      color: tokens.neutralSolidContrast,
+                    }}
+                  >
+                    重新加载
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              marketItems.map((item) => {
+                const installed = state.skills.some((sk) => sk.title === item.title);
+                return (
+                  <View
+                    key={item.id}
+                    style={[
+                      styles.card,
+                      {
+                        backgroundColor: tokens.surfaceRaised,
+                        borderColor: tokens.themeLineSoft,
+                      },
+                    ]}
+                  >
+                    <View style={styles.cardRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={{
+                            fontSize: Math.round(14.5 * s),
+                            fontWeight: "600",
+                            color: tokens.textPrimary,
+                          }}
+                        >
+                          {item.title}
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: Math.round(11.5 * s),
+                            color: tokens.accent,
+                            marginTop: 2,
+                          }}
+                        >
+                          免费开源 · {item.sourceLicense ?? "MIT"} · {item.tagline}
+                        </Text>
+                      </View>
+                      <Pressable
+                        disabled={installed || installingId === item.id}
+                        onPress={() => void handleInstallMarketSkill(item)}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: installed
+                              ? tokens.surfaceMuted
+                              : tokens.neutralSolid,
+                            borderColor: installed
+                              ? tokens.themeLine
+                              : tokens.neutralSolid,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            fontSize: Math.round(11.5 * s),
+                            fontWeight: "600",
+                            color: installed
+                              ? tokens.textTertiary
+                              : tokens.neutralSolidContrast,
+                          }}
+                        >
+                          {installingId === item.id
+                            ? "收录中…"
+                            : installed
+                              ? "已收录"
+                              : "+ 收录"}
+                        </Text>
+                      </Pressable>
+                    </View>
+                    <Text
+                      numberOfLines={3}
+                      style={{
+                        fontSize: Math.round(12 * s),
+                        color: tokens.textSecondary,
+                        lineHeight: Math.round(18 * s),
+                      }}
+                    >
+                      {item.overview}
+                    </Text>
+                  </View>
+                );
+              })
+            )}
+          </View>
+        ) : subTab === "materials"
           ? state.materials.map((mat) => (
               <View
                 key={mat.id}

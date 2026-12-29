@@ -16,6 +16,7 @@ import {
   type SyncSpaceWire,
 } from "../core/webdav-sync";
 import { useWriterMobile } from "../state/WriterMobileContext";
+import { OfficialPassportCard } from "./OfficialPassportCard";
 
 export const SyncScreen: React.FC = () => {
   const {
@@ -196,6 +197,8 @@ export const SyncScreen: React.FC = () => {
         contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 36 }}
         keyboardShouldPersistTaps="handled"
       >
+        <OfficialPassportCard />
+
         {/* Status Banner */}
         <View
           style={[

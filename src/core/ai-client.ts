@@ -692,6 +692,7 @@ export async function executeCoWriteTurn(params: {
   targetTitle: string;
   mountedSkills: SkillItem[];
   mountedMaterials: MaterialItem[];
+  webSearchContext?: string;
   model: CustomModelConfig;
   apiKey: string;
   extraHeaders?: Record<string, string>;
@@ -720,6 +721,7 @@ export async function executeCoWriteTurn(params: {
 
   const userPrompt = [
     contextPack,
+    ...(params.webSearchContext?.trim() ? [params.webSearchContext.trim()] : []),
     `【当前打开文稿：${params.targetTitle} (${params.targetPath})】`,
     currentContent.trim() ? currentContent : "（当前文稿为空白待写状态）",
     `【作者本轮指令】\n${params.userInstruction.trim()}`,

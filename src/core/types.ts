@@ -180,6 +180,7 @@ export interface ConversationMessage {
   content: string;
   mountedSkillTitles?: string[];
   mountedMaterialTitles?: string[];
+  webSearchSources?: Array<{ title: string; url: string; siteName?: string }>;
   proposal?: DiffProposal;
   createdAt: string;
   modelLabel?: string;
