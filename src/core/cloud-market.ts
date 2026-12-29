@@ -396,3 +396,80 @@ export async function logoutMarketAccount(
     ...options,
   }).catch(() => undefined);
 }
+
+export interface MarketAgentTeamMember {
+  id: string;
+  name: string;
+  description: string;
+  agentMode: "standard" | "pure-read" | "pure-bare";
+  webSearchMode?: string;
+  systemPrompt: string;
+}
+
+export interface MarketAgentTeamItem {
+  id: string;
+  slug: string;
+  title: string;
+  tagline: string;
+  overview: string;
+  workspaceType: "long" | "short" | "script" | "mystery" | "academic";
+  memberCount: number;
+  members: MarketAgentTeamMember[];
+  tags: string[];
+  sourceLicense: string;
+  sourceInspiration: string;
+  downloadCount: number;
+}
+
+export async function listMarketAgentTeams(
+  params: {
+    query?: string;
+    workspaceType?: string;
+    baseUrl?: string;
+    fetcher?: typeof fetch;
+    signal?: AbortSignal;
+  } = {}
+): Promise<MarketAgentTeamItem[]> {
+  const search = new URLSearchParams();
+  if (params.query?.trim()) search.set("q", params.query.trim());
+  if (params.workspaceType && params.workspaceType !== "all") {
+    search.set("workspaceType", params.workspaceType);
+  }
+  const qs = search.toString();
+  const data = await requestMarketJson<{ items?: MarketAgentTeamItem[] }>(
+    `/api/v1/agent-teams${qs ? `?${qs}` : ""}`,
+    {
+      baseUrl: params.baseUrl,
+      fetcher: params.fetcher,
+      signal: params.signal,
+    }
+  );
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+function mapTeamMemberCategory(member: MarketAgentTeamMember): SkillCategory {
+  const text = `${member.name} ${member.description}`;
+  if (/去\s*AI|润色|精修|留白|文风|台词/.test(text)) return "style";
+  if (/审计|核查|防吃书|盲测|剧透|守门|校/.test(text)) return "audit";
+  if (/大纲|章卡|选题|世界观|结构|分镜|策划|诡计|框架/.test(text)) return "plot";
+  return "general";
+}
+
+export function buildLocalSkillsFromMarketTeam(team: MarketAgentTeamItem): Array<{
+  title: string;
+  category: SkillCategory;
+  summary: string;
+  prompt: string;
+}> {
+  return team.members.map((member) => ({
+    title: `${team.title}·${member.name}`,
+    category: mapTeamMemberCategory(member),
+    summary: member.description,
+    prompt: [
+      `【来自开源智能体团队：${team.title} / 角色：${member.name}】`,
+      `角色定位：${member.description}`,
+      member.systemPrompt,
+      `开源溯源：${team.sourceInspiration}（${team.sourceLicense}）`,
+    ].join("\n\n"),
+  }));
+}

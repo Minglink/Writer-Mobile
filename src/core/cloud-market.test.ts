@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   buildLocalSkillFromMarketExpert,
+  buildLocalSkillsFromMarketTeam,
   formatWebSearchContext,
+  listMarketAgentTeams,
   listMarketFreeSkills,
   parseSvgCaptchaGlyphs,
   searchOfficialWeb,
@@ -87,5 +89,58 @@ describe("cloud-market official web search, captcha & free skills", () => {
     expect(skill.category).toBe("style");
     expect(skill.title).toBe("三层网文去 AI 味精修");
     expect(skill.prompt).toContain("MIT");
+  });
+
+  it("lists free agent teams and converts all member roles into syncable local skills", async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          data: {
+            items: [
+              {
+                id: "team_long_fanqie_rush",
+                slug: "long-fanqie-male-rush",
+                title: "番茄快节奏男频爽文冲榜团",
+                tagline: "黄金三章 · 去 AI 味 · 防吃书",
+                overview: "多角色网文写作团。",
+                workspaceType: "long",
+                memberCount: 2,
+                tags: ["男频"],
+                sourceLicense: "MIT",
+                sourceInspiration: "oh-story",
+                downloadCount: 5,
+                members: [
+                  {
+                    id: "auditor",
+                    name: "防吃书审计师",
+                    description: "核查设定连续性",
+                    agentMode: "pure-read",
+                    systemPrompt: "核查人物时间线与数值守恒。",
+                  },
+                  {
+                    id: "polisher",
+                    name: "去AI味精修师",
+                    description: "消除机器味",
+                    agentMode: "standard",
+                    systemPrompt: "三层降噪润色。",
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+
+    const teams = await listMarketAgentTeams({
+      workspaceType: "long",
+      baseUrl: "https://market.example.test",
+      fetcher: mockFetch,
+    });
+    expect(teams).toHaveLength(1);
+    const skills = buildLocalSkillsFromMarketTeam(teams[0]!);
+    expect(skills).toHaveLength(2);
+    expect(skills[0]?.category).toBe("audit");
+    expect(skills[1]?.category).toBe("style");
   });
 });

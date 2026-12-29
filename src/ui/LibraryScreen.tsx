@@ -10,8 +10,11 @@ import {
 } from "react-native";
 import {
   buildLocalSkillFromMarketExpert,
+  buildLocalSkillsFromMarketTeam,
   getMarketSkillDetail,
+  listMarketAgentTeams,
   listMarketFreeSkills,
+  type MarketAgentTeamItem,
   type MarketExpertSummary,
 } from "../core/cloud-market";
 import type { MaterialCategory, SkillCategory } from "../core/types";
@@ -24,6 +27,15 @@ const MARKET_WORKSPACES: ReadonlyArray<[string, string]> = [
   ["short-viral", "爆款短篇"],
   ["script", "短剧剧本"],
   ["general", "通用精修"],
+];
+
+const TEAM_WORKSPACES: ReadonlyArray<[string, string]> = [
+  ["all", "全部"],
+  ["long", "长篇"],
+  ["short", "短篇"],
+  ["script", "短剧/漫剧"],
+  ["mystery", "剧本杀"],
+  ["academic", "学术"],
 ];
 
 const MATERIAL_CATEGORIES: ReadonlyArray<[MaterialCategory, string]> = [
@@ -53,10 +65,66 @@ export const LibraryScreen: React.FC = () => {
   } = useWriterMobile();
   const s = tokens.uiScale;
 
-  const [subTab, setSubTab] = useState<"materials" | "skills" | "market">(
-    "materials"
-  );
+  const [subTab, setSubTab] = useState<
+    "materials" | "skills" | "market" | "teams"
+  >("materials");
   const [creating, setCreating] = useState(false);
+
+  // Free Agent Team Plaza state (https://aisup.lat/api/v1/agent-teams)
+  const [teamQuery, setTeamQuery] = useState("");
+  const [teamWorkspace, setTeamWorkspace] = useState("all");
+  const [teamItems, setTeamItems] = useState<MarketAgentTeamItem[]>([]);
+  const [teamLoading, setTeamLoading] = useState(false);
+  const [teamError, setTeamError] = useState<string | null>(null);
+  const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null);
+
+  const loadMarketTeams = useCallback(
+    async (q = teamQuery, ws = teamWorkspace) => {
+      setTeamLoading(true);
+      setTeamError(null);
+      try {
+        const items = await listMarketAgentTeams({
+          query: q,
+          workspaceType: ws,
+        });
+        setTeamItems(items);
+      } catch (err) {
+        setTeamError(
+          err instanceof Error
+            ? err.message
+            : "无法连接智能体团队广场，请点击重试"
+        );
+      } finally {
+        setTeamLoading(false);
+      }
+    },
+    [teamQuery, teamWorkspace]
+  );
+
+  useEffect(() => {
+    if (subTab === "teams" && teamItems.length === 0 && !teamLoading) {
+      void loadMarketTeams();
+    }
+  }, [subTab, teamItems.length, teamLoading, loadMarketTeams]);
+
+  const handleInstallMarketTeam = (team: MarketAgentTeamItem) => {
+    const candidates = buildLocalSkillsFromMarketTeam(team);
+    let added = 0;
+    for (const sk of candidates) {
+      if (!state.skills.some((existing) => existing.title === sk.title)) {
+        addSkill(sk);
+        added++;
+      }
+    }
+    if (added === 0) {
+      notify(`「${team.title}」全部 ${candidates.length} 席角色已在技能库中`, "info");
+    } else {
+      notify(
+        `已导入「${team.title}」${added} 席角色到技能库（AI 协写可直接挂载，亦可同步电脑端）`,
+        "success"
+      );
+    }
+  };
 
   // Free Expert Market state (https://aisup.lat)
   const [marketQuery, setMarketQuery] = useState("");
@@ -187,7 +255,7 @@ export const LibraryScreen: React.FC = () => {
             资料库 · 素材与炼技
           </Text>
         </View>
-        {subTab !== "market" && (
+        {subTab !== "market" && subTab !== "teams" && (
           <Pressable
             onPress={() => setCreating((v) => !v)}
             style={[
@@ -230,8 +298,14 @@ export const LibraryScreen: React.FC = () => {
               [
                 "market",
                 marketItems.length > 0
-                  ? `免费市场 (${marketItems.length})`
-                  : "免费市场",
+                  ? `免费技能 (${marketItems.length})`
+                  : "免费技能",
+              ],
+              [
+                "teams",
+                teamItems.length > 0
+                  ? `智能体团队 (${teamItems.length})`
+                  : "智能体团队",
               ],
             ] as const
           ).map(([id, label]) => {
@@ -485,7 +559,296 @@ export const LibraryScreen: React.FC = () => {
         )}
 
         {/* Items List */}
-        {subTab === "market" ? (
+        {subTab === "teams" ? (
+          <View style={{ gap: 12 }}>
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: tokens.surfaceRaised,
+                  borderColor: tokens.themeLineSoft,
+                },
+              ]}
+            >
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <TextInput
+                  value={teamQuery}
+                  onChangeText={setTeamQuery}
+                  onSubmitEditing={() =>
+                    void loadMarketTeams(teamQuery, teamWorkspace)
+                  }
+                  placeholder="搜索 18 支免费开源写作团队（如：番茄 / 剧本杀 / 短剧 / 学术）"
+                  placeholderTextColor={tokens.textTertiary}
+                  style={[
+                    styles.input,
+                    {
+                      flex: 1,
+                      backgroundColor: tokens.surfaceMuted,
+                      borderColor: tokens.themeLine,
+                      color: tokens.textPrimary,
+                      fontSize: Math.round(12.5 * s),
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={() =>
+                    void loadMarketTeams(teamQuery, teamWorkspace)
+                  }
+                  style={[
+                    styles.addBtn,
+                    {
+                      backgroundColor: tokens.neutralSolid,
+                      justifyContent: "center",
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: Math.round(12 * s),
+                      fontWeight: "600",
+                      color: tokens.neutralSolidContrast,
+                    }}
+                  >
+                    搜索
+                  </Text>
+                </Pressable>
+              </View>
+              <View style={styles.chipWrap}>
+                {TEAM_WORKSPACES.map(([wsId, wsLabel]) => {
+                  const active = teamWorkspace === wsId;
+                  return (
+                    <Pressable
+                      key={wsId}
+                      onPress={() => {
+                        setTeamWorkspace(wsId);
+                        void loadMarketTeams(teamQuery, wsId);
+                      }}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: active
+                            ? tokens.accentSoft
+                            : tokens.surfaceMuted,
+                          borderColor: active
+                            ? tokens.accent
+                            : tokens.themeLineSoft,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: Math.round(11.5 * s),
+                          color: active ? tokens.accent : tokens.textPrimary,
+                          fontWeight: active ? "600" : "400",
+                        }}
+                      >
+                        {wsLabel}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            {teamLoading ? (
+              <View style={{ paddingVertical: 24, alignItems: "center", gap: 8 }}>
+                <ActivityIndicator size="small" color={tokens.accent} />
+                <Text style={{ fontSize: Math.round(12 * s), color: tokens.textTertiary }}>
+                  正在从官网团队广场加载开源智能体团队…
+                </Text>
+              </View>
+            ) : teamError ? (
+              <View
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: tokens.surfaceRaised,
+                    borderColor: tokens.danger,
+                  },
+                ]}
+              >
+                <Text style={{ fontSize: Math.round(12.5 * s), color: tokens.dangerText }}>
+                  {teamError}
+                </Text>
+                <Pressable
+                  onPress={() => void loadMarketTeams(teamQuery, teamWorkspace)}
+                  style={[styles.saveBtn, { backgroundColor: tokens.neutralSolid }]}
+                >
+                  <Text
+                    style={{
+                      fontSize: Math.round(12.5 * s),
+                      fontWeight: "600",
+                      color: tokens.neutralSolidContrast,
+                    }}
+                  >
+                    重新加载
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              teamItems.map((team) => {
+                const expanded = expandedTeamId === team.id;
+                const allInstalled = team.members.every((m) =>
+                  state.skills.some(
+                    (sk) => sk.title === `${team.title}·${m.name}`
+                  )
+                );
+                return (
+                  <View
+                    key={team.id}
+                    style={[
+                      styles.card,
+                      {
+                        backgroundColor: tokens.surfaceRaised,
+                        borderColor: tokens.themeLineSoft,
+                      },
+                    ]}
+                  >
+                    <View style={styles.cardRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={{
+                            fontSize: Math.round(14.5 * s),
+                            fontWeight: "600",
+                            color: tokens.textPrimary,
+                          }}
+                        >
+                          {team.title}
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: Math.round(11.5 * s),
+                            color: tokens.accent,
+                            marginTop: 2,
+                          }}
+                        >
+                          {team.memberCount} 席分工 · {team.sourceLicense} ·{" "}
+                          {team.tagline}
+                        </Text>
+                      </View>
+                      <Pressable
+                        disabled={allInstalled}
+                        onPress={() => handleInstallMarketTeam(team)}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: allInstalled
+                              ? tokens.surfaceMuted
+                              : tokens.neutralSolid,
+                            borderColor: allInstalled
+                              ? tokens.themeLine
+                              : tokens.neutralSolid,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            fontSize: Math.round(11.5 * s),
+                            fontWeight: "600",
+                            color: allInstalled
+                              ? tokens.textTertiary
+                              : tokens.neutralSolidContrast,
+                          }}
+                        >
+                          {allInstalled ? "已导入" : "+ 一键入库"}
+                        </Text>
+                      </Pressable>
+                    </View>
+                    <Text
+                      style={{
+                        fontSize: Math.round(12 * s),
+                        color: tokens.textSecondary,
+                        lineHeight: Math.round(18 * s),
+                      }}
+                    >
+                      {team.overview}
+                    </Text>
+                    <View style={styles.chipWrap}>
+                      {team.members.map((m) => (
+                        <View
+                          key={m.id}
+                          style={[
+                            styles.chip,
+                            {
+                              backgroundColor: tokens.surfaceMuted,
+                              borderColor: tokens.themeLineSoft,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              fontSize: Math.round(11 * s),
+                              color: tokens.textPrimary,
+                            }}
+                          >
+                            {m.name}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                    <Pressable
+                      onPress={() =>
+                        setExpandedTeamId(expanded ? null : team.id)
+                      }
+                    >
+                      <Text
+                        style={{
+                          fontSize: Math.round(11.5 * s),
+                          color: tokens.accent,
+                          fontWeight: "600",
+                        }}
+                      >
+                        {expanded ? "收起成员职责" : "展开查看每位成员职责与提示词"}
+                      </Text>
+                    </Pressable>
+                    {expanded && (
+                      <View style={{ gap: 8, marginTop: 4 }}>
+                        {team.members.map((m) => (
+                          <View
+                            key={m.id}
+                            style={{
+                              padding: 10,
+                              borderRadius: 8,
+                              borderWidth: 1,
+                              borderColor: tokens.themeLineSoft,
+                              backgroundColor: tokens.surfaceMuted,
+                              gap: 4,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: Math.round(12.5 * s),
+                                fontWeight: "600",
+                                color: tokens.textPrimary,
+                              }}
+                            >
+                              {m.name}（
+                              {m.agentMode === "pure-read"
+                                ? "只读策划/审计"
+                                : m.agentMode === "pure-bare"
+                                  ? "隔离盲演"
+                                  : "执笔/精修"}
+                              ）
+                            </Text>
+                            <Text
+                              style={{
+                                fontSize: Math.round(11.5 * s),
+                                color: tokens.textSecondary,
+                                lineHeight: Math.round(17 * s),
+                              }}
+                            >
+                              {m.description}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    )}
+                  </View>
+                );
+              })
+            )}
+          </View>
+        ) : subTab === "market" ? (
           <View style={{ gap: 12 }}>
             <View
               style={[
